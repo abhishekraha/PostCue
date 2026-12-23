@@ -92,6 +92,23 @@
   <div id="message" class="status-msg" role="status" aria-live="polite"></div>
 
   <section>
+    <h2>Connect Instagram (OAuth)</h2>
+    <form id="oauth-form">
+      <label for="token-days">Token active days (1–60)</label>
+      <input id="token-days" type="number" min="1" max="60" value="60" required>
+
+      <label style="display:flex;align-items:center;gap:0.4rem;margin-top:0.5rem;">
+        <input id="auto-renew" type="checkbox" checked style="width:auto;margin:0;">
+        Auto-renew token before expiry
+      </label>
+
+      <div>
+        <button type="submit">Connect with Instagram</button>
+      </div>
+    </form>
+  </section>
+
+  <section>
     <h2>Add Mock Account</h2>
     <form id="account-form">
       <label for="account-handle">Handle</label>
@@ -104,6 +121,22 @@
         <button type="submit">Add Account</button>
       </div>
     </form>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Handle</th>
+          <th>IG User ID</th>
+          <th>Validity (days)</th>
+          <th>Expires At</th>
+          <th>Auto-Renew</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="accounts-tbody">
+        <tr><td colspan="6" class="muted">Loading...</td></tr>
+      </tbody>
+    </table>
   </section>
 
   <section>
@@ -158,6 +191,8 @@
 
     const messageEl = document.getElementById("message");
     const accountForm = document.getElementById("account-form");
+    const oauthForm = document.getElementById("oauth-form");
+    const accountsTbody = document.getElementById("accounts-tbody");
     const postForm = document.getElementById("post-form");
     const accountSelect = document.getElementById("post-account");
     const postsTbody = document.getElementById("posts-tbody");
@@ -183,12 +218,67 @@
       }
     }
 
+    function renderAccountsTable(accounts) {
+      accountsTbody.innerHTML = "";
+      if (!accounts.length) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 6;
+        cell.className = "muted";
+        cell.textContent = "No connected accounts yet.";
+        row.appendChild(cell);
+        accountsTbody.appendChild(row);
+        return;
+      }
+
+      for (const account of accounts) {
+        const row = document.createElement("tr");
+        const values = [
+          account.handle,
+          account.ig_user_id || "-",
+          String(account.token_validity_days ?? 60),
+          account.token_expires_at ? formatScheduledTime(account.token_expires_at) : "-",
+          account.auto_renew_token ? "On" : "Off",
+        ];
+        for (const value of values) {
+          const cell = document.createElement("td");
+          cell.textContent = value;
+          row.appendChild(cell);
+        }
+        const actionCell = document.createElement("td");
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.style.marginTop = "0";
+        toggleBtn.textContent = account.auto_renew_token ? "Disable Renew" : "Enable Renew";
+        toggleBtn.addEventListener("click", async () => {
+          try {
+            const response = await fetch(`/api/accounts/${encodeURIComponent(account.id)}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ auto_renew_token: !account.auto_renew_token }),
+            });
+            if (!response.ok) {
+              throw new Error(await extractError(response));
+            }
+            showMessage(`Updated auto-renew for ${account.handle}.`);
+            await fetchAccounts();
+          } catch (err) {
+            showMessage(`Update failed: ${err.message}`, true);
+          }
+        });
+        actionCell.appendChild(toggleBtn);
+        row.appendChild(actionCell);
+        accountsTbody.appendChild(row);
+      }
+    }
+
     async function fetchAccounts() {
       const response = await fetch("/api/accounts");
       if (!response.ok) {
         throw new Error(`Failed to load accounts: ${await extractError(response)}`);
       }
       const accounts = await response.json();
+      renderAccountsTable(accounts);
       const previousValue = accountSelect.value;
 
       accountSelect.innerHTML = "";
@@ -386,6 +476,24 @@
     refreshBtn.addEventListener("click", () => {
       refreshAll();
     });
+
+    oauthForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const days = Number(document.getElementById("token-days").value || 60);
+      const autoRenew = document.getElementById("auto-renew").checked;
+      const params = new URLSearchParams({
+        token_validity_days: String(Math.min(60, Math.max(1, days))),
+        auto_renew_token: String(autoRenew),
+      });
+      window.location.href = `/api/accounts/oauth/start?${params.toString()}`;
+    });
+
+    const queryParams = new URLSearchParams(window.location.search);
+    if (queryParams.get("oauth") === "success") {
+      showMessage(`Connected Instagram account ${queryParams.get("handle") || ""}.`);
+    } else if (queryParams.get("oauth") === "error") {
+      showMessage(queryParams.get("message") || "Instagram login failed.", true);
+    }
 
     refreshAll();
     setInterval(refreshAll, 5000);

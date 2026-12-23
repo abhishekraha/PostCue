@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     fernet_key: str = ""
     ig_graph_api_version: str = "v27.0"
     ig_graph_api_base_url: str = "https://graph.instagram.com"
+    meta_app_id: str = ""
+    meta_app_secret: str = ""
+    meta_oauth_redirect_uri: str = ""
+    ig_oauth_authorize_url: str = "https://www.instagram.com/oauth/authorize"
+    ig_oauth_token_url: str = "https://api.instagram.com/oauth/access_token"
+    ig_oauth_scopes: str = "instagram_business_basic,instagram_business_content_publish"
+    token_refresh_window_days: int = 7
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
     public_base_url: str = "http://localhost:8000"
 

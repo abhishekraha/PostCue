@@ -4,12 +4,13 @@ import asyncio
 from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urlencode
 from typing import AsyncGenerator
 
 import uvicorn
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -19,10 +20,18 @@ from sqlalchemy.orm import selectinload
 from app.config import Settings, ensure_data_dirs, get_settings
 from app.db import check_db_health, create_db_engine, create_session_maker, run_migrations
 from app.models import MediaAsset, PostStatus, ScheduledPost, SocialAccount, new_uuid, utcnow
+from app.oauth import (
+    InstagramOAuthClient,
+    OAuthError,
+    compute_token_expiry,
+    decode_oauth_state,
+    encode_oauth_state,
+)
 from app.publishers.graph_api import GraphApiPublisher
 from app.schemas import (
     AccountCreate,
     AccountResponse,
+    AccountUpdate,
     HealthResponse,
     MediaAssetResponse,
     PostCreate,
@@ -56,6 +65,10 @@ def get_cipher_dep(request: Request) -> TokenCipher:
     return request.app.state.cipher
 
 
+def get_oauth_client_dep(request: Request) -> InstagramOAuthClient:
+    return request.app.state.oauth_client
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or get_settings()
 
@@ -74,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             api_version=app_settings.ig_graph_api_version,
             base_url=app_settings.ig_graph_api_base_url,
         )
+        oauth_client = InstagramOAuthClient(app_settings)
 
         app.state.settings = app_settings
         app.state.cipher = cipher
@@ -81,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_maker = session_maker
         app.state.storage = storage
         app.state.publisher = publisher
+        app.state.oauth_client = oauth_client
 
         stop_event = asyncio.Event()
         worker_task: asyncio.Task | None = None
@@ -159,8 +174,109 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ig_user_id=payload.ig_user_id.strip() if payload.ig_user_id else None,
             encrypted_access_token=encrypted,
             token_expires_at=payload.token_expires_at,
+            token_validity_days=payload.token_validity_days,
+            auto_renew_token=payload.auto_renew_token,
         )
         session.add(account)
+        await session.commit()
+        await session.refresh(account)
+        return account
+
+    @app.get("/api/accounts/oauth/start", tags=["accounts"])
+    async def oauth_start(
+        token_validity_days: int = Query(default=60, ge=1, le=60),
+        auto_renew_token: bool = Query(default=True),
+        cipher: TokenCipher = Depends(get_cipher_dep),
+        oauth_client: InstagramOAuthClient = Depends(get_oauth_client_dep),
+    ) -> RedirectResponse:
+        state = encode_oauth_state(
+            cipher,
+            token_validity_days=token_validity_days,
+            auto_renew_token=auto_renew_token,
+        )
+        try:
+            url = oauth_client.build_authorize_url(state=state)
+        except OAuthError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
+
+    @app.get("/api/accounts/oauth/callback", tags=["accounts"])
+    async def oauth_callback(
+        code: str | None = Query(default=None),
+        state: str | None = Query(default=None),
+        error: str | None = Query(default=None),
+        error_description: str | None = Query(default=None),
+        session: AsyncSession = Depends(get_session),
+        cipher: TokenCipher = Depends(get_cipher_dep),
+        oauth_client: InstagramOAuthClient = Depends(get_oauth_client_dep),
+    ) -> RedirectResponse:
+        if error:
+            qs = urlencode({"oauth": "error", "message": error_description or error})
+            return RedirectResponse(url=f"/?{qs}", status_code=status.HTTP_302_FOUND)
+        if not code or not state:
+            qs = urlencode({"oauth": "error", "message": "Missing code or state parameter."})
+            return RedirectResponse(url=f"/?{qs}", status_code=status.HTTP_302_FOUND)
+
+        try:
+            state_data = decode_oauth_state(cipher, state)
+            validity_days = int(state_data["token_validity_days"])
+            auto_renew = bool(state_data["auto_renew_token"])
+
+            short_tok = await oauth_client.exchange_code_for_short_lived_token(code)
+            long_tok = await oauth_client.exchange_for_long_lived_token(short_tok.access_token)
+            profile = await oauth_client.fetch_profile(long_tok.access_token)
+        except OAuthError as exc:
+            qs = urlencode({"oauth": "error", "message": str(exc)})
+            return RedirectResponse(url=f"/?{qs}", status_code=status.HTTP_302_FOUND)
+
+        expires_at = compute_token_expiry(
+            utcnow(),
+            requested_days=validity_days,
+            provider_expires_in_seconds=long_tok.expires_in_seconds,
+        )
+        encrypted_token = cipher.encrypt(long_tok.access_token)
+        handle = f"@{profile.username.lstrip('@')}"
+
+        existing = (
+            await session.execute(
+                select(SocialAccount).where(SocialAccount.ig_user_id == profile.ig_user_id)
+            )
+        ).scalar_one_or_none()
+
+        if existing is not None:
+            existing.handle = handle
+            existing.encrypted_access_token = encrypted_token
+            existing.token_expires_at = expires_at
+            existing.token_validity_days = validity_days
+            existing.auto_renew_token = auto_renew
+        else:
+            session.add(
+                SocialAccount(
+                    handle=handle,
+                    ig_user_id=profile.ig_user_id,
+                    encrypted_access_token=encrypted_token,
+                    token_expires_at=expires_at,
+                    token_validity_days=validity_days,
+                    auto_renew_token=auto_renew,
+                )
+            )
+        await session.commit()
+        qs = urlencode({"oauth": "success", "handle": handle})
+        return RedirectResponse(url=f"/?{qs}", status_code=status.HTTP_302_FOUND)
+
+    @app.patch("/api/accounts/{account_id}", response_model=AccountResponse, tags=["accounts"])
+    async def update_account(
+        account_id: str,
+        payload: AccountUpdate,
+        session: AsyncSession = Depends(get_session),
+    ) -> SocialAccount:
+        account = await session.get(SocialAccount, account_id)
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found")
+        if payload.token_validity_days is not None:
+            account.token_validity_days = payload.token_validity_days
+        if payload.auto_renew_token is not None:
+            account.auto_renew_token = payload.auto_renew_token
         await session.commit()
         await session.refresh(account)
         return account

@@ -11,7 +11,13 @@ from sqlalchemy.orm import selectinload
 
 from app.config import Settings, ensure_data_dirs, get_settings
 from app.db import create_db_engine, create_session_maker, run_migrations
-from app.models import PostStatus, PublishAttempt, ScheduledPost, utcnow
+from app.models import PostStatus, PublishAttempt, ScheduledPost, SocialAccount, utcnow
+from app.oauth import (
+    InstagramOAuthClient,
+    OAuthError,
+    compute_token_expiry,
+    should_refresh_token,
+)
 from app.publishers.base import Publisher, TerminalPublishError, TransientPublishError
 from app.publishers.graph_api import GraphApiPublisher
 from app.security import TokenCipher
@@ -305,6 +311,67 @@ async def run_once(
     return len(claimed_ids)
 
 
+async def refresh_expiring_tokens(
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    oauth_client: InstagramOAuthClient,
+    cipher: TokenCipher,
+    settings: Settings,
+    now: datetime | None = None,
+) -> int:
+    """Refresh long-lived tokens for accounts with auto_renew_token enabled."""
+    current = _ensure_utc(now or utcnow())
+    async with session_maker() as session:
+        accounts = list(
+            (
+                await session.execute(
+                    select(SocialAccount).where(
+                        SocialAccount.auto_renew_token.is_(True),
+                        SocialAccount.encrypted_access_token.is_not(None),
+                        SocialAccount.token_expires_at.is_not(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    refreshed_count = 0
+    for account in accounts:
+        if not should_refresh_token(
+            account.token_expires_at,
+            now=current,
+            token_validity_days=account.token_validity_days,
+            refresh_window_days=settings.token_refresh_window_days,
+        ):
+            continue
+        try:
+            current_token = cipher.decrypt(account.encrypted_access_token)
+            if not current_token:
+                continue
+            token_result = await oauth_client.refresh_long_lived_token(current_token)
+            new_encrypted = cipher.encrypt(token_result.access_token)
+            new_expiry = compute_token_expiry(
+                current,
+                requested_days=account.token_validity_days,
+                provider_expires_in_seconds=token_result.expires_in_seconds,
+            )
+            async with session_maker() as session:
+                await session.execute(
+                    update(SocialAccount)
+                    .where(SocialAccount.id == account.id)
+                    .values(
+                        encrypted_access_token=new_encrypted,
+                        token_expires_at=new_expiry,
+                    )
+                )
+                await session.commit()
+            refreshed_count += 1
+        except (OAuthError, ValueError):
+            logger.exception("Failed to auto-renew token for account %s", account.id)
+    return refreshed_count
+
+
 async def run_worker_loop(
     session_maker: async_sessionmaker[AsyncSession],
     *,
@@ -312,12 +379,22 @@ async def run_worker_loop(
     cipher: TokenCipher,
     settings: Settings,
     stop_event: asyncio.Event,
+    oauth_client: InstagramOAuthClient | None = None,
 ) -> None:
-    """Continuously poll for due posts until `stop_event` is set."""
+    """Continuously poll for due posts and expiring tokens until `stop_event` is set."""
     interval = max(1, settings.worker_poll_interval_seconds)
+    token_client = oauth_client or InstagramOAuthClient(settings)
     logger.info("PostCue worker started (poll interval=%ss, mock=%s)", interval, settings.mock_publish)
     while not stop_event.is_set():
         try:
+            refreshed = await refresh_expiring_tokens(
+                session_maker,
+                oauth_client=token_client,
+                cipher=cipher,
+                settings=settings,
+            )
+            if refreshed:
+                logger.info("Auto-renewed %d Instagram access token(s)", refreshed)
             count = await run_once(
                 session_maker,
                 publisher=publisher,

@@ -42,6 +42,13 @@ class AccountCreate(BaseModel):
     ig_user_id: str | None = Field(default=None, max_length=128)
     access_token: str | None = None
     token_expires_at: datetime | None = None
+    token_validity_days: int = Field(default=60, ge=1, le=60)
+    auto_renew_token: bool = True
+
+
+class AccountUpdate(BaseModel):
+    token_validity_days: int | None = Field(default=None, ge=1, le=60)
+    auto_renew_token: bool | None = None
 
 
 class AccountResponse(BaseModel):
@@ -52,6 +59,8 @@ class AccountResponse(BaseModel):
     account_type: str
     ig_user_id: str | None
     token_expires_at: datetime | None
+    token_validity_days: int
+    auto_renew_token: bool
     created_at: datetime
 
 
