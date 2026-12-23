@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
+
+from app.config import Settings, ensure_data_dirs, get_settings
+from app.db import create_db_engine, create_session_maker, run_migrations
+from app.models import PostStatus, PublishAttempt, ScheduledPost, utcnow
+from app.publishers.base import Publisher, TerminalPublishError, TransientPublishError
+from app.publishers.graph_api import GraphApiPublisher
+from app.security import TokenCipher
+
+logger = logging.getLogger(__name__)
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _compute_backoff_seconds(base_seconds: int, retry_count: int) -> int:
+    return base_seconds * (2 ** max(0, retry_count - 1))
+
+
+async def try_claim_post(
+    session_maker: async_sessionmaker[AsyncSession],
+    post_id: str,
+    now: datetime,
+) -> bool:
+    """Atomically claim a single SCHEDULED or FAILED_RETRYABLE post using SQLite-safe UPDATE."""
+    now_utc = _ensure_utc(now)
+    async with session_maker() as session:
+        result = await session.execute(
+            update(ScheduledPost)
+            .where(
+                ScheduledPost.id == post_id,
+                ScheduledPost.status.in_([PostStatus.SCHEDULED.value, PostStatus.FAILED_RETRYABLE.value]),
+            )
+            .values(status=PostStatus.PROCESSING_CONTAINER.value, updated_at=now_utc)
+        )
+        await session.commit()
+        return result.rowcount == 1
+
+
+async def claim_due_post_ids(
+    session_maker: async_sessionmaker[AsyncSession],
+    now: datetime,
+) -> list[str]:
+    """Select due candidate posts and atomically claim each one."""
+    now_utc = _ensure_utc(now)
+    async with session_maker() as session:
+        stmt = (
+            select(ScheduledPost.id)
+            .where(
+                or_(
+                    and_(
+                        ScheduledPost.status == PostStatus.SCHEDULED.value,
+                        ScheduledPost.scheduled_at <= now_utc,
+                    ),
+                    and_(
+                        ScheduledPost.status == PostStatus.FAILED_RETRYABLE.value,
+                        ScheduledPost.next_retry_at.is_not(None),
+                        ScheduledPost.next_retry_at <= now_utc,
+                    ),
+                )
+            )
+            .order_by(ScheduledPost.scheduled_at.asc())
+        )
+        candidate_ids = list((await session.execute(stmt)).scalars().all())
+
+    claimed: list[str] = []
+    for post_id in candidate_ids:
+        if await try_claim_post(session_maker, post_id, now_utc):
+            claimed.append(post_id)
+    return claimed
+
+
+async def _record_attempt(
+    session: AsyncSession,
+    *,
+    post_id: str,
+    attempt_number: int,
+    publisher_type: str,
+    status: str,
+    payload: dict,
+    now_utc: datetime,
+) -> None:
+    session.add(
+        PublishAttempt(
+            post_id=post_id,
+            attempt_number=attempt_number,
+            publisher_type=publisher_type,
+            status=status,
+            response_payload=json.dumps(payload, default=str),
+            created_at=now_utc,
+        )
+    )
+
+
+async def process_claimed_post(
+    session_maker: async_sessionmaker[AsyncSession],
+    post_id: str,
+    *,
+    publisher: Publisher,
+    cipher: TokenCipher,
+    settings: Settings,
+    now: datetime | None = None,
+    container_poll_delay: float = 0.0,
+) -> None:
+    """Execute the Graph API container -> poll -> publish flow for an already-claimed post."""
+    now_utc = _ensure_utc(now or utcnow())
+    async with session_maker() as session:
+        stmt = (
+            select(ScheduledPost)
+            .options(selectinload(ScheduledPost.account), selectinload(ScheduledPost.media_asset))
+            .where(ScheduledPost.id == post_id)
+        )
+        post = (await session.execute(stmt)).scalar_one_or_none()
+        if post is None or post.status == PostStatus.CANCELLED.value:
+            return
+
+        attempt_number = post.retry_count + 1
+        ig_user_id = post.account.ig_user_id or ""
+        access_token = cipher.decrypt(post.account.encrypted_access_token)
+        image_url = post.media_asset.public_url or (
+            f"{settings.public_base_url.rstrip('/')}/api/media/{post.media_asset.id}/file"
+        )
+        caption = post.caption
+        existing_container_id = post.ig_container_id
+
+    try:
+        # Step 1: Create container (idempotent: skip if ig_container_id already saved)
+        container_id = existing_container_id
+        container_payload: dict = {"id": container_id, "reused": True}
+        if not container_id:
+            container = await publisher.create_container(
+                ig_user_id=ig_user_id,
+                access_token=access_token,
+                image_url=image_url,
+                caption=caption,
+            )
+            container_id = container.container_id
+            container_payload = container.raw_payload
+            async with session_maker() as session:
+                await session.execute(
+                    update(ScheduledPost)
+                    .where(ScheduledPost.id == post_id)
+                    .values(ig_container_id=container_id, updated_at=utcnow())
+                )
+                await session.commit()
+
+        # Step 2: Poll container status until FINISHED
+        status_result = None
+        for poll_idx in range(5):
+            status_result = await publisher.check_container_status(
+                container_id=container_id,
+                access_token=access_token,
+            )
+            if status_result.status_code == "FINISHED":
+                break
+            if poll_idx < 4 and container_poll_delay > 0:
+                await asyncio.sleep(container_poll_delay)
+        if status_result is None or status_result.status_code != "FINISHED":
+            raise TransientPublishError(
+                f"Container {container_id} still processing after polling.",
+                payload=status_result.raw_payload if status_result else None,
+            )
+
+        async with session_maker() as session:
+            await session.execute(
+                update(ScheduledPost)
+                .where(ScheduledPost.id == post_id)
+                .values(status=PostStatus.CONTAINER_READY.value, updated_at=utcnow())
+            )
+            await session.commit()
+
+        # Step 3: Publish container
+        async with session_maker() as session:
+            await session.execute(
+                update(ScheduledPost)
+                .where(ScheduledPost.id == post_id)
+                .values(status=PostStatus.PUBLISHING.value, updated_at=utcnow())
+            )
+            await session.commit()
+
+        published = await publisher.publish_container(
+            ig_user_id=ig_user_id,
+            access_token=access_token,
+            creation_id=container_id,
+        )
+
+        finished_at = _ensure_utc(now or utcnow())
+        async with session_maker() as session:
+            await session.execute(
+                update(ScheduledPost)
+                .where(ScheduledPost.id == post_id)
+                .values(
+                    status=PostStatus.PUBLISHED.value,
+                    ig_media_id=published.media_id,
+                    last_error=None,
+                    next_retry_at=None,
+                    updated_at=finished_at,
+                )
+            )
+            await _record_attempt(
+                session,
+                post_id=post_id,
+                attempt_number=attempt_number,
+                publisher_type=publisher.publisher_type,
+                status=PostStatus.PUBLISHED.value,
+                payload={
+                    "container": container_payload,
+                    "status": status_result.raw_payload,
+                    "publish": published.raw_payload,
+                },
+                now_utc=finished_at,
+            )
+            await session.commit()
+
+    except TransientPublishError as exc:
+        new_retry_count = attempt_number
+        if new_retry_count >= settings.worker_max_retries:
+            new_status = PostStatus.FAILED_TERMINAL.value
+            next_retry_at = None
+        else:
+            new_status = PostStatus.FAILED_RETRYABLE.value
+            backoff = _compute_backoff_seconds(settings.worker_base_backoff_seconds, new_retry_count)
+            next_retry_at = now_utc + timedelta(seconds=backoff)
+
+        async with session_maker() as session:
+            await session.execute(
+                update(ScheduledPost)
+                .where(ScheduledPost.id == post_id)
+                .values(
+                    status=new_status,
+                    retry_count=new_retry_count,
+                    next_retry_at=next_retry_at,
+                    last_error=str(exc),
+                    updated_at=now_utc,
+                )
+            )
+            await _record_attempt(
+                session,
+                post_id=post_id,
+                attempt_number=new_retry_count,
+                publisher_type=publisher.publisher_type,
+                status=new_status,
+                payload={"error": str(exc), "details": exc.payload},
+                now_utc=now_utc,
+            )
+            await session.commit()
+
+    except TerminalPublishError as exc:
+        async with session_maker() as session:
+            await session.execute(
+                update(ScheduledPost)
+                .where(ScheduledPost.id == post_id)
+                .values(
+                    status=PostStatus.FAILED_TERMINAL.value,
+                    retry_count=attempt_number,
+                    next_retry_at=None,
+                    last_error=str(exc),
+                    updated_at=now_utc,
+                )
+            )
+            await _record_attempt(
+                session,
+                post_id=post_id,
+                attempt_number=attempt_number,
+                publisher_type=publisher.publisher_type,
+                status=PostStatus.FAILED_TERMINAL.value,
+                payload={"error": str(exc), "details": exc.payload},
+                now_utc=now_utc,
+            )
+            await session.commit()
+
+
+async def run_once(
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    publisher: Publisher,
+    cipher: TokenCipher,
+    settings: Settings,
+    now: datetime | None = None,
+) -> int:
+    """Claim and process all currently due posts once."""
+    current = _ensure_utc(now or utcnow())
+    claimed_ids = await claim_due_post_ids(session_maker, current)
+    for post_id in claimed_ids:
+        await process_claimed_post(
+            session_maker,
+            post_id,
+            publisher=publisher,
+            cipher=cipher,
+            settings=settings,
+            now=current,
+        )
+    return len(claimed_ids)
+
+
+async def run_worker_loop(
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    publisher: Publisher,
+    cipher: TokenCipher,
+    settings: Settings,
+    stop_event: asyncio.Event,
+) -> None:
+    """Continuously poll for due posts until `stop_event` is set."""
+    interval = max(1, settings.worker_poll_interval_seconds)
+    logger.info("PostCue worker started (poll interval=%ss, mock=%s)", interval, settings.mock_publish)
+    while not stop_event.is_set():
+        try:
+            count = await run_once(
+                session_maker,
+                publisher=publisher,
+                cipher=cipher,
+                settings=settings,
+            )
+            if count:
+                logger.info("Processed %d due post(s)", count)
+        except Exception:
+            logger.exception("Unhandled error in worker poll cycle")
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+        except asyncio.TimeoutError:
+            continue
+    logger.info("PostCue worker stopped")
+
+
+async def _run_standalone() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = get_settings()
+    cipher = TokenCipher(settings.fernet_key)
+    ensure_data_dirs(settings)
+    run_migrations(settings.database_url)
+    engine = create_db_engine(settings.database_url)
+    session_maker = create_session_maker(engine)
+    publisher = GraphApiPublisher(
+        mock_publish=settings.mock_publish,
+        api_version=settings.ig_graph_api_version,
+        base_url=settings.ig_graph_api_base_url,
+    )
+    stop_event = asyncio.Event()
+    try:
+        await run_worker_loop(
+            session_maker,
+            publisher=publisher,
+            cipher=cipher,
+            settings=settings,
+            stop_event=stop_event,
+        )
+    finally:
+        await engine.dispose()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(_run_standalone())
+    except KeyboardInterrupt:
+        pass

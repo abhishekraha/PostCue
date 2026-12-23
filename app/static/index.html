@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PostCue</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 960px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      line-height: 1.4;
+    }
+    h1, h2 {
+      margin-bottom: 0.5rem;
+    }
+    section {
+      border: 1px solid #ccc;
+      padding: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    label {
+      display: block;
+      margin-top: 0.6rem;
+      font-weight: 600;
+    }
+    input, select, textarea, button {
+      font: inherit;
+      padding: 0.35rem 0.5rem;
+      margin-top: 0.2rem;
+    }
+    input[type="text"], select, textarea, input[type="datetime-local"] {
+      width: 100%;
+      max-width: 480px;
+      box-sizing: border-box;
+    }
+    button {
+      margin-top: 0.8rem;
+      cursor: pointer;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 0.75rem;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 0.45rem 0.6rem;
+      text-align: left;
+      vertical-align: top;
+      word-break: break-word;
+    }
+    th {
+      background: #f4f4f4;
+    }
+    .status-msg {
+      margin: 0.75rem 0;
+      padding: 0.5rem 0.75rem;
+      border: 1px solid transparent;
+      display: none;
+    }
+    .status-msg.info {
+      display: block;
+      background: #eef6ff;
+      border-color: #99c2ff;
+      color: #0b3c75;
+    }
+    .status-msg.error {
+      display: block;
+      background: #fff0f0;
+      border-color: #f5a6a6;
+      color: #7d1919;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .muted {
+      color: #555;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>PostCue</h1>
+  <p class="muted">
+    Temporary test UI &middot; <a href="/docs">OpenAPI Docs</a> &middot; <a href="/api/health">Health</a>
+  </p>
+
+  <div id="message" class="status-msg" role="status" aria-live="polite"></div>
+
+  <section>
+    <h2>Add Mock Account</h2>
+    <form id="account-form">
+      <label for="account-handle">Handle</label>
+      <input id="account-handle" name="handle" type="text" placeholder="@example_account" required>
+
+      <label for="account-ig-user-id">Instagram User ID (optional)</label>
+      <input id="account-ig-user-id" name="ig_user_id" type="text" placeholder="17841400000000000">
+
+      <div>
+        <button type="submit">Add Account</button>
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <h2>Schedule Post</h2>
+    <form id="post-form">
+      <label for="post-account">Account</label>
+      <select id="post-account" name="account_id" required>
+        <option value="">Select an account...</option>
+      </select>
+
+      <label for="post-file">Image (JPEG)</label>
+      <input id="post-file" name="file" type="file" accept="image/jpeg" required>
+
+      <label for="post-caption">Caption (max 2,200 chars)</label>
+      <textarea id="post-caption" name="caption" rows="4" maxlength="2200" placeholder="Write a caption..."></textarea>
+
+      <label for="post-scheduled-at">Scheduled Time</label>
+      <input id="post-scheduled-at" name="scheduled_at" type="datetime-local" required>
+      <div class="muted">Detected timezone: <strong id="detected-tz"></strong></div>
+
+      <div>
+        <button type="submit">Schedule Post</button>
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <div class="toolbar">
+      <h2 style="margin: 0;">Scheduled Posts</h2>
+      <button id="refresh-btn" type="button" style="margin-top: 0;">Refresh</button>
+      <span class="muted">Auto-refreshes every 5s</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Scheduled Time</th>
+          <th>IG Media ID</th>
+          <th>Last Error</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="posts-tbody">
+        <tr><td colspan="5" class="muted">Loading...</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <script>
+    const detectedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    document.getElementById("detected-tz").textContent = detectedTimezone;
+
+    const messageEl = document.getElementById("message");
+    const accountForm = document.getElementById("account-form");
+    const postForm = document.getElementById("post-form");
+    const accountSelect = document.getElementById("post-account");
+    const postsTbody = document.getElementById("posts-tbody");
+    const refreshBtn = document.getElementById("refresh-btn");
+
+    function showMessage(text, isError = false) {
+      messageEl.textContent = text;
+      messageEl.className = "status-msg " + (isError ? "error" : "info");
+    }
+
+    async function extractError(response) {
+      try {
+        const data = await response.json();
+        if (typeof data.detail === "string") {
+          return data.detail;
+        }
+        if (Array.isArray(data.detail)) {
+          return data.detail.map((item) => item.msg || JSON.stringify(item)).join("; ");
+        }
+        return JSON.stringify(data);
+      } catch {
+        return `HTTP ${response.status} ${response.statusText}`;
+      }
+    }
+
+    async function fetchAccounts() {
+      const response = await fetch("/api/accounts");
+      if (!response.ok) {
+        throw new Error(`Failed to load accounts: ${await extractError(response)}`);
+      }
+      const accounts = await response.json();
+      const previousValue = accountSelect.value;
+
+      accountSelect.innerHTML = "";
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = accounts.length ? "Select an account..." : "No accounts yet — add one above";
+      accountSelect.appendChild(placeholder);
+
+      for (const account of accounts) {
+        const option = document.createElement("option");
+        option.value = account.id;
+        option.textContent = account.ig_user_id
+          ? `${account.handle} (${account.ig_user_id})`
+          : account.handle;
+        accountSelect.appendChild(option);
+      }
+
+      if (previousValue && accounts.some((a) => String(a.id) === String(previousValue))) {
+        accountSelect.value = previousValue;
+      } else if (accounts.length === 1) {
+        accountSelect.value = accounts[0].id;
+      }
+    }
+
+    function formatScheduledTime(isoValue) {
+      if (!isoValue) return "";
+      const date = new Date(isoValue);
+      if (Number.isNaN(date.getTime())) return String(isoValue);
+      return date.toLocaleString();
+    }
+
+    async function cancelPost(postId) {
+      try {
+        const response = await fetch(`/api/posts/${encodeURIComponent(postId)}/cancel`, {
+          method: "POST",
+        });
+        if (!response.ok) {
+          throw new Error(await extractError(response));
+        }
+        showMessage("Post cancelled.");
+        await fetchPosts();
+      } catch (err) {
+        showMessage(`Cancel failed: ${err.message}`, true);
+      }
+    }
+
+    async function fetchPosts() {
+      const response = await fetch("/api/posts");
+      if (!response.ok) {
+        throw new Error(`Failed to load posts: ${await extractError(response)}`);
+      }
+      const posts = await response.json();
+
+      postsTbody.innerHTML = "";
+      if (!posts.length) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 5;
+        cell.className = "muted";
+        cell.textContent = "No posts scheduled yet.";
+        row.appendChild(cell);
+        postsTbody.appendChild(row);
+        return;
+      }
+
+      for (const post of posts) {
+        const row = document.createElement("tr");
+
+        const statusCell = document.createElement("td");
+        statusCell.textContent = post.status || "";
+        row.appendChild(statusCell);
+
+        const scheduledCell = document.createElement("td");
+        scheduledCell.textContent = formatScheduledTime(post.scheduled_at);
+        row.appendChild(scheduledCell);
+
+        const mediaIdCell = document.createElement("td");
+        mediaIdCell.textContent = post.ig_media_id || "";
+        row.appendChild(mediaIdCell);
+
+        const errorCell = document.createElement("td");
+        errorCell.textContent = post.last_error || "";
+        row.appendChild(errorCell);
+
+        const actionCell = document.createElement("td");
+        if (post.status === "SCHEDULED") {
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.style.marginTop = "0";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.addEventListener("click", () => cancelPost(post.id));
+          actionCell.appendChild(cancelBtn);
+        }
+        row.appendChild(actionCell);
+
+        postsTbody.appendChild(row);
+      }
+    }
+
+    async function refreshAll() {
+      try {
+        await Promise.all([fetchAccounts(), fetchPosts()]);
+      } catch (err) {
+        showMessage(err.message, true);
+      }
+    }
+
+    accountForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const handle = document.getElementById("account-handle").value.trim();
+      const igUserId = document.getElementById("account-ig-user-id").value.trim();
+
+      const payload = { handle };
+      if (igUserId) {
+        payload.ig_user_id = igUserId;
+      }
+
+      try {
+        const response = await fetch("/api/accounts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+          throw new Error(await extractError(response));
+        }
+        const created = await response.json();
+        accountForm.reset();
+        await fetchAccounts();
+        accountSelect.value = created.id;
+        showMessage(`Added account ${created.handle}.`);
+      } catch (err) {
+        showMessage(`Could not add account: ${err.message}`, true);
+      }
+    });
+
+    postForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const accountId = accountSelect.value;
+      const fileInput = document.getElementById("post-file");
+      const file = fileInput.files && fileInput.files[0];
+      const caption = document.getElementById("post-caption").value;
+      const scheduledAt = document.getElementById("post-scheduled-at").value;
+
+      if (!accountId) {
+        showMessage("Please select an account.", true);
+        return;
+      }
+      if (!file) {
+        showMessage("Please choose a JPEG image.", true);
+        return;
+      }
+      if (!scheduledAt) {
+        showMessage("Please select a scheduled date and time.", true);
+        return;
+      }
+
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        const mediaResponse = await fetch("/api/media", {
+          method: "POST",
+          body: formData,
+        });
+        if (!mediaResponse.ok) {
+          throw new Error(`Media upload failed: ${await extractError(mediaResponse)}`);
+        }
+        const mediaData = await mediaResponse.json();
+        const mediaAssetId = mediaData.id ?? mediaData.media_asset_id;
+
+        const postResponse = await fetch("/api/posts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            account_id: accountId,
+            media_asset_id: mediaAssetId,
+            caption,
+            scheduled_at: scheduledAt,
+            user_timezone: detectedTimezone,
+          }),
+        });
+        if (!postResponse.ok) {
+          throw new Error(`Scheduling failed: ${await extractError(postResponse)}`);
+        }
+
+        postForm.reset();
+        await fetchPosts();
+        showMessage("Post scheduled successfully.");
+      } catch (err) {
+        showMessage(err.message, true);
+      }
+    });
+
+    refreshBtn.addEventListener("click", () => {
+      refreshAll();
+    });
+
+    refreshAll();
+    setInterval(refreshAll, 5000);
+  </script>
+</body>
+</html>
