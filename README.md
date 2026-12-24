@@ -54,6 +54,8 @@ python -m app.security generate-key
 
 `FERNET_KEY` can also be supplied through an operating system or container environment variable or a secret-retrieval wrapper before startup. By default, `ENABLE_EMBEDDED_WORKER=true`.
 
+For Docker, if `FERNET_KEY` is not set, the container generates one on first start and saves it to `data/.fernet_key`. Keep the mounted `data` directory to preserve the key and retain access to encrypted account tokens and sessions.
+
 ## Running Locally
 
 ### uv
@@ -105,18 +107,19 @@ python -m app.worker
 ```bash
 docker build -t postcue .
 docker run --rm -p 8000:8000 \
-  -e FERNET_KEY="your-generated-fernet-key" \
   -v "${PWD}/data:/app/data" \
   postcue
 ```
 
-### Docker Compose
+`FERNET_KEY` is optional here. If it is not provided, the container generates one on first start and saves it to `data/.fernet_key`.
 
-Ensure `FERNET_KEY` is set in `.env` or in your shell environment, then run:
+### Docker Compose
 
 ```bash
 docker compose up --build
 ```
+
+Compose loads settings from `.env` when present. If `FERNET_KEY` is not configured, the container generates one and saves it to `data/.fernet_key`.
 
 > **Note:** In headless Docker containers, use **Import Saved Session** under **Advanced connection options** for browser-based accounts, or use official Meta OAuth.
 

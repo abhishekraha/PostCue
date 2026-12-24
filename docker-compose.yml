@@ -10,9 +10,6 @@ services:
     env_file:
       - path: .env
         required: false
-    environment:
-      MOCK_PUBLISH: "true"
-      ENABLE_EMBEDDED_WORKER: "true"
     volumes:
       - ./data:/app/data
     restart: unless-stopped
