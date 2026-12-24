@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sys
 import time
 from collections.abc import Callable, Coroutine
@@ -18,6 +19,9 @@ from app.publishers.base import (
     PublishResult,
     TerminalPublishError,
     TransientPublishError,
+    finish_publish_activity,
+    start_publish_activity,
+    update_publish_activity,
 )
 
 
@@ -145,6 +149,20 @@ class BrowserPublisher(Publisher):
                 browser = await p.chromium.launch(headless=False)
                 context = await browser.new_context()
                 page = await context.new_page()
+
+                def _on_ig_response(resp) -> None:
+                    url = resp.url
+                    if "instagram.com" not in url:
+                        return
+                    is_interesting = any(
+                        token in url for token in ("rupload", "configure", "media/upload", "create/", "web_create")
+                    )
+                    if is_interesting or resp.status >= 400:
+                        short_url = url.split("?", 1)[0]
+                        log_fn = logger.warning if resp.status >= 400 else logger.info
+                        log_fn("Browser IG HTTP %s %s -> %d", resp.request.method, short_url, resp.status)
+
+                page.on("response", _on_ig_response)
                 try:
                     await page.goto("https://www.instagram.com/accounts/login/", wait_until="domcontentloaded")
                     deadline = time.monotonic() + timeout_seconds
@@ -234,12 +252,28 @@ class BrowserPublisher(Publisher):
         async_playwright = _import_playwright()
 
         async def _publish() -> PublishResult:
+            start_publish_activity(ig_user_id=ig_user_id, step="Launching headless browser…")
             async with async_playwright() as p:
                 browser = await p.chromium.launch(headless=True)
                 context = await browser.new_context(storage_state=state, viewport={"width": 1280, "height": 900})
                 page = await context.new_page()
+
+                def _on_ig_response(resp) -> None:
+                    url = resp.url
+                    if "instagram.com" not in url:
+                        return
+                    is_interesting = any(
+                        token in url for token in ("rupload", "configure", "media/upload", "create/", "web_create")
+                    )
+                    if is_interesting or resp.status >= 400:
+                        short_url = url.split("?", 1)[0]
+                        log_fn = logger.warning if resp.status >= 400 else logger.info
+                        log_fn("Browser IG HTTP %s %s -> %d", resp.request.method, short_url, resp.status)
+
+                page.on("response", _on_ig_response)
                 try:
                     logger.info("Browser publish: opening Instagram home for ig_user_id=%s", ig_user_id)
+                    update_publish_activity("Opening Instagram…")
                     await page.goto("https://www.instagram.com/", wait_until="domcontentloaded", timeout=45000)
                     if "/accounts/login" in page.url:
                         raise TerminalPublishError(
@@ -255,43 +289,91 @@ class BrowserPublisher(Publisher):
                         .or_(page.get_by_role("link", name="Create"))
                         .or_(page.get_by_role("button", name="New post"))
                     )
+                    update_publish_activity("Opening Create post modal…")
                     await create_btn.first.click(timeout=15000)
                     logger.info("Browser publish: opened Create post modal")
                     file_input = page.locator("input[type='file']").first
+                    update_publish_activity(f"Attaching image ({Path(local_media_path).name})…")
                     await file_input.set_input_files(str(local_media_path), timeout=15000)
                     logger.info("Browser publish: attached media file=%s", Path(local_media_path).name)
 
-                    # Advance through crop & filter steps.
+                    dialog = page.locator("div[role='dialog']").first
+                    # Advance through crop & filter steps inside the Create modal.
                     for step in range(1, 3):
-                        next_btn = page.get_by_role("button", name="Next").first
+                        next_btn = dialog.get_by_role("button", name="Next", exact=True).first
+                        update_publish_activity(f"Advancing editor ({step}/2)…")
                         await next_btn.click(timeout=15000)
                         logger.info("Browser publish: clicked Next (%d/2)", step)
 
                     if caption:
                         caption_box = (
-                            page.get_by_role("textbox", name="Add a caption...")
-                            .or_(page.get_by_role("textbox", name="Write a caption..."))
-                            .or_(page.locator("div[role='dialog'] [contenteditable='true']"))
+                            dialog.get_by_role("textbox", name="Add a caption...")
+                            .or_(dialog.get_by_role("textbox", name="Write a caption..."))
+                            .or_(dialog.locator("[contenteditable='true']"))
                         ).first
+                        update_publish_activity("Filling caption…")
                         await caption_box.click(timeout=15000)
                         await caption_box.fill(caption, timeout=15000)
                         logger.info("Browser publish: filled caption (%d chars)", len(caption))
 
-                    share_btn = page.get_by_role("button", name="Share").first
+                    share_btn = dialog.get_by_role("button", name="Share", exact=True).first
+                    update_publish_activity("Clicking Share…")
                     await share_btn.click(timeout=15000)
-                    logger.info("Browser publish: clicked Share")
-                    await page.wait_for_timeout(4000)
+                    logger.info("Browser publish: clicked Share inside Create modal; waiting for confirmation")
+                    update_publish_activity("Waiting for Instagram confirmation…")
+
+                    confirmation = dialog.get_by_text(
+                        re.compile(r"(your post has been shared|post shared)", re.IGNORECASE)
+                    ).first
+                    try:
+                        await confirmation.wait_for(state="visible", timeout=60000)
+                    except Exception:
+                        try:
+                            dialog_text = " ".join((await dialog.inner_text(timeout=3000)).split())[:300]
+                        except Exception:
+                            dialog_text = "<unavailable>"
+                        logger.warning(
+                            "Browser publish confirmation not seen (url=%s, dialog=%r)",
+                            page.url,
+                            dialog_text,
+                        )
+                        raise
+                    logger.info("Browser publish: confirmed post shared by Instagram")
+
+                    permalink: str | None = None
+                    try:
+                        link_el = dialog.locator("a[href*='/p/'], a[href*='/reel/']").first
+                        if await link_el.count() > 0:
+                            href = await link_el.get_attribute("href", timeout=3000)
+                            if href:
+                                permalink = href if href.startswith("http") else f"https://www.instagram.com{href}"
+                    except Exception:
+                        permalink = None
 
                     media_id = f"browser_media_{uuid4().hex[:12]}"
-                    logger.info("Browser publish: completed media_id=%s", media_id)
+                    if permalink:
+                        match = re.search(r"/(?:p|reel)/([^/?#]+)/?", permalink)
+                        if match:
+                            media_id = f"ig_post_{match.group(1)}"
+                    logger.info("Browser publish: completed media_id=%s permalink=%s", media_id, permalink)
+                    finish_publish_activity(step="Post shared on Instagram!")
+                    raw_payload: dict[str, Any] = {
+                        "id": media_id,
+                        "creation_id": creation_id,
+                        "mode": "headless_playwright",
+                    }
+                    if permalink:
+                        raw_payload["permalink"] = permalink
                     return PublishResult(
                         media_id=media_id,
-                        raw_payload={"id": media_id, "creation_id": creation_id, "mode": "headless_playwright"},
+                        raw_payload=raw_payload,
                     )
-                except TerminalPublishError:
+                except TerminalPublishError as exc:
+                    finish_publish_activity(step="Publish failed", error=str(exc))
                     raise
                 except Exception as exc:
                     msg = str(exc).strip() or exc.__class__.__name__
+                    finish_publish_activity(step="Publish failed", error=msg)
                     raise TransientPublishError(f"Playwright publish error: {msg}") from exc
                 finally:
                     await browser.close()

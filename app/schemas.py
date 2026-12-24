@@ -171,6 +171,7 @@ class PostResponse(BaseModel):
     status: PostStatus
     ig_container_id: str | None
     ig_media_id: str | None
+    ig_post_url: str | None = None
     auto_reply_mode: AutoReplyMode
     auto_reply_keywords: str
     auto_reply_message: str

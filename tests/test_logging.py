@@ -164,6 +164,8 @@ async def test_audit_logs_record_auth_and_post_lifecycle_without_secrets(tmp_pat
     assert "MEDIA_UPLOADED" in content
     assert "POST_CREATED" in content
     assert "status=DRAFT" in content
+    assert "payload=" in content
+    assert "***REDACTED***" in content
     assert secret_pw not in content
     assert "wrong_password" not in content
     _detach_log_handler(log_path)

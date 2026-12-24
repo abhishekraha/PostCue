@@ -127,9 +127,34 @@ async def test_media_upload_rejects_non_jpeg_corrupt_and_oversize(tmp_path: Path
 
             big_res = await client.post(
                 "/api/media",
-                files={"file": ("big.jpg", b"x" * 201, "image/jpeg")},
+                files={"file": ("big.jpg", b"x" * 801, "image/jpeg")},
             )
             assert big_res.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_media_upload_auto_compresses_oversized_image(tmp_path: Path):
+    import os
+
+    settings = _make_test_settings(tmp_path, max_upload_bytes=120_000)
+    app = create_app(settings)
+
+    # Generate a noisy image whose lossless PNG exceeds 120 KB but compresses cleanly under 120 KB as JPEG.
+    raw = os.urandom(300 * 300 * 3)
+    img = Image.frombytes("RGB", (300, 300), raw)
+    png_buf = BytesIO()
+    img.save(png_buf, format="PNG")
+    png_bytes = png_buf.getvalue()
+    assert len(png_bytes) > 120_000
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.post("/api/media", files={"file": ("huge.png", png_bytes, "image/png")})
+            assert res.status_code == 201
+            asset = res.json()
+            assert asset["mime_type"] == "image/jpeg"
+            assert asset["size_bytes"] <= 120_000
+            assert asset["warning"] and "auto-compressed" in asset["warning"].lower()
 
 
 @pytest.mark.asyncio

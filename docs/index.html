@@ -1163,11 +1163,13 @@
             <button type="button" class="choice-card ${state.igMode === "browser" ? "selected" : ""}" data-set="igMode" data-val="browser">
               <strong>Personal / Creator (Browser)</strong>
               <small>Log in once in a browser window. No Meta Developer App or public image URL required.</small>
+              <small style="margin-top:0.5rem;">✓ Schedule &amp; draft posts, PNG/WebP/MPO auto-conversion &amp; compression<br>✕ No token auto-renewal (reconnect when expired)<br>✕ No live comment inbox or auto-replies (Professional API only)</small>
               <span class="choice-tag">No developer setup</span>
             </button>
             <button type="button" class="choice-card ${state.igMode === "oauth" ? "selected" : ""}" data-set="igMode" data-val="oauth">
-              <strong>Business / Creator (Meta OAuth)</strong>
-              <small>Uses the official Instagram Graph API with auto-renewing tokens (up to 60 days).</small>
+              <strong>Business / Creator (Meta OAuth / Pro API)</strong>
+              <small>Uses the official Instagram Graph API v27.0.</small>
+              <small style="margin-top:0.5rem;">✓ Auto-renewing tokens (up to 60 days)<br>✓ Live comment inbox, replies &amp; keyword/all auto-replies<br>✕ Requires Meta App ID, Secret &amp; redirect URI</small>
             </button>
           </div>
           <p style="margin:0.85rem 0 0;font-size:0.82rem;color:var(--text-muted);">

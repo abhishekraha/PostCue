@@ -808,6 +808,9 @@
         <span class="brand-title">PostCue</span>
       </a>
       <div class="topbar-actions">
+        <button id="activity-btn" class="pill" type="button" hidden style="cursor:pointer;background:var(--info-bg);border-color:var(--info-border);color:var(--info);" title="View live publishing progress">
+          <span class="dot pulse"></span><span id="activity-btn-text">Publishing…</span>
+        </button>
         <span id="mode-pill" class="pill"><span class="dot pulse"></span>Checking…</span>
         <button id="lock-all-btn" class="btn btn-sm" type="button" title="Clear cached account passwords for this session">Locked</button>
         <button id="open-settings-btn" class="nav-link" type="button">Settings</button>
@@ -972,6 +975,7 @@
               <option value="KEYWORDS">Keywords</option>
               <option value="ALL">All comments</option>
             </select>
+            <div id="post-auto-reply-disabled-note" class="hint" hidden style="margin-top:0.35rem;opacity:0.75;">Only available with Professional API accounts.</div>
             <div id="post-auto-reply-keywords-field" hidden style="margin-top:0.6rem;">
               <label class="field-label" for="post-auto-reply-keywords">Keywords <span class="hint">comma-separated, case-insensitive substring</span></label>
               <input id="post-auto-reply-keywords" type="text" maxlength="1000" placeholder="price, link, shipping">
@@ -1080,6 +1084,7 @@
               </div>
               <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
                 <span id="comments-summary" class="hint"></span>
+                <span id="comments-pro-only-note" class="hint" hidden style="opacity:0.75;">Only available with Professional API accounts.</span>
                 <button id="comments-sync-btn" class="btn btn-sm btn-primary" type="button">Sync comments</button>
               </div>
             </div>
@@ -1134,6 +1139,10 @@
         <input id="browser-local-password" type="password" minlength="4" placeholder="Create a local password for PostCue" autocomplete="new-password">
         <div class="hint" style="margin-top:0.25rem;">This is a local password for PostCue only — it does <strong>not</strong> need to match your Instagram password. Only people with this password can change or schedule things for this account.</div>
       </div>
+      <div class="hint" style="margin:0.15rem 0 0.75rem;padding:0.55rem 0.7rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-subtle);line-height:1.45;">
+        <strong>Included:</strong> no Meta App needed, schedule/draft posts, PNG/WebP/MPO auto-conversion &amp; compression.<br>
+        <strong>Not included:</strong> token auto-renewal (reconnect when expired), live comment inbox &amp; auto-replies (Professional API only).
+      </div>
       <button id="browser-login-btn" class="btn btn-primary btn-block" type="submit">Add Instagram Account</button>
     </form>
 
@@ -1172,6 +1181,10 @@
                 <span>Auto-renew token before expiry</span>
                 <input id="auto-renew" type="checkbox" checked>
               </label>
+            </div>
+            <div class="hint" style="margin:0.15rem 0 0.75rem;padding:0.55rem 0.7rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-subtle);line-height:1.45;">
+              <strong>Included:</strong> official Graph API v27.0, auto-renewing tokens (up to 60 days), live comment inbox &amp; auto-replies.<br>
+              <strong>Requires:</strong> Creator or Business account plus Meta App ID, Secret &amp; redirect URI in Settings.
             </div>
             <button class="btn btn-sm btn-block" type="submit">Connect via Meta OAuth</button>
           </form>
@@ -1236,6 +1249,7 @@
             <option value="KEYWORDS">Keywords</option>
             <option value="ALL">All comments</option>
           </select>
+          <div id="edit-auto-reply-disabled-note" class="hint" hidden style="margin-top:0.35rem;opacity:0.75;">Only available with Professional API accounts.</div>
           <div id="edit-auto-reply-keywords-field" hidden style="margin-top:0.6rem;">
             <label class="field-label" for="edit-auto-reply-keywords">Keywords <span class="hint">comma-separated, case-insensitive substring</span></label>
             <input id="edit-auto-reply-keywords" type="text" maxlength="1000" placeholder="price, link, shipping">
@@ -1247,6 +1261,19 @@
         </div>
         <button class="btn btn-primary btn-block" type="submit">Save Changes</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal: Live Publish Activity -->
+  <div id="activity-modal" class="modal-backdrop" hidden>
+    <div class="modal" style="max-width:480px;">
+      <div class="card-header">
+        <h2 class="card-title">Publishing Activity</h2>
+        <button id="close-activity-modal" class="btn btn-sm" type="button">Close</button>
+      </div>
+      <div id="activity-status" style="font-size:0.9rem;font-weight:600;margin-bottom:0.65rem;"></div>
+      <div id="activity-error" class="error-text" hidden style="max-width:none;margin-bottom:0.65rem;"></div>
+      <ul id="activity-steps" style="margin:0;padding-left:1.15rem;font-size:0.84rem;color:var(--text-muted);display:grid;gap:0.35rem;"></ul>
     </div>
   </div>
 
@@ -1580,22 +1607,56 @@
     }
 
     captionEl.addEventListener("input", updateLivePreview);
-    accountSelect.addEventListener("change", updateLivePreview);
+    const postAutoReplyDisabledNote = document.getElementById("post-auto-reply-disabled-note");
+    const editAutoReplyDisabledNote = document.getElementById("edit-auto-reply-disabled-note");
+    const commentsProOnlyNote = document.getElementById("comments-pro-only-note");
+
+    function isBrowserAccount(accountId) {
+      const acc = latestAccounts.find((a) => String(a.id) === String(accountId));
+      return Boolean(acc && acc.account_type === "PERSONAL_BROWSER");
+    }
+
+    function updateCommentFeatureAvailability() {
+      const selectedBrowser = isBrowserAccount(accountSelect.value);
+      postAutoReplyMode.disabled = selectedBrowser;
+      document.getElementById("post-auto-reply-keywords").disabled = selectedBrowser;
+      document.getElementById("post-auto-reply-message").disabled = selectedBrowser;
+      if (selectedBrowser) postAutoReplyMode.value = "OFF";
+      postAutoReplyDisabledNote.hidden = !selectedBrowser;
+      setAutoReplyVisibility(postAutoReplyMode, postAutoReplyKeywordsField, postAutoReplyMessageField);
+
+      const filterId = commentAccountFilter.value;
+      const allBrowser = latestAccounts.length > 0 && latestAccounts.every((a) => a.account_type === "PERSONAL_BROWSER");
+      const commentsBlocked = filterId ? isBrowserAccount(filterId) : allBrowser;
+      commentSyncBtn.disabled = commentsBlocked;
+      commentsProOnlyNote.hidden = !commentsBlocked;
+    }
+
+    accountSelect.addEventListener("change", () => {
+      updateLivePreview();
+      updateCommentFeatureAvailability();
+    });
 
     function updateFilePreview(file) {
       if (!file) {
         filePreview.style.display = "none";
         filePlaceholder.style.display = "grid";
-        fileLabel.textContent = "Choose a JPEG or drop it here";
-        fileMeta.textContent = "Max 8 MB";
+        fileLabel.textContent = "Choose an image or drop it here";
+        fileMeta.textContent = "Max 8 MB (larger files auto-compress)";
+        fileMeta.style.color = "";
         return;
       }
       fileLabel.textContent = file.name;
       const isNonJpeg = file.type && !["image/jpeg", "image/jpg"].includes(file.type.toLowerCase());
-      fileMeta.textContent = isNonJpeg
-        ? `${(file.size / 1024).toFixed(1)} KB — Warning: will be auto-converted to JPEG (quality=95, 4:4:4)`
+      const isOversize = file.size > 8 * 1024 * 1024;
+      const warnings = [];
+      if (isOversize) warnings.push("file size exceeds 8 MB, compressing to max allowed");
+      if (isNonJpeg) warnings.push("will be auto-converted to JPEG (quality=95, 4:4:4)");
+      const sizeText = isOversize
+        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
         : `${(file.size / 1024).toFixed(1)} KB`;
-      fileMeta.style.color = isNonJpeg ? "var(--warn)" : "";
+      fileMeta.textContent = warnings.length ? `${sizeText} — Warning: ${warnings.join("; ")}` : sizeText;
+      fileMeta.style.color = warnings.length ? "var(--warn)" : "";
       const reader = new FileReader();
       reader.onload = (e) => {
         filePreview.src = e.target.result;
@@ -1632,6 +1693,59 @@
 
     function initials(handle) {
       return ((handle || "?").replace(/^@+/, "")).slice(0, 2).toUpperCase();
+    }
+
+    const activityBtn = document.getElementById("activity-btn");
+    const activityBtnText = document.getElementById("activity-btn-text");
+    const activityModal = document.getElementById("activity-modal");
+    const activityStatus = document.getElementById("activity-status");
+    const activityError = document.getElementById("activity-error");
+    const activitySteps = document.getElementById("activity-steps");
+    let activityFastTimer = null;
+
+    activityBtn.addEventListener("click", () => {
+      activityModal.hidden = false;
+      fetchActivity();
+    });
+    document.getElementById("close-activity-modal").addEventListener("click", () => { activityModal.hidden = true; });
+    activityModal.addEventListener("click", (e) => { if (e.target === activityModal) activityModal.hidden = true; });
+
+    async function fetchActivity() {
+      try {
+        const res = await fetch("/api/activity");
+        if (!res.ok) return;
+        const data = await res.json();
+        const isActive = Boolean(data.active);
+        activityBtn.hidden = !isActive;
+        if (isActive) {
+          activityBtnText.textContent = data.step || "Publishing…";
+          if (!activityFastTimer) {
+            activityFastTimer = setInterval(fetchActivity, 1500);
+          }
+        } else if (activityFastTimer && activityModal.hidden) {
+          clearInterval(activityFastTimer);
+          activityFastTimer = null;
+        }
+        if (data.step) {
+          activityStatus.textContent = isActive ? `In progress: ${data.step}` : data.step;
+        } else {
+          activityStatus.textContent = "Idle — no active publish.";
+        }
+        if (data.error) {
+          activityError.hidden = false;
+          activityError.textContent = data.error;
+        } else {
+          activityError.hidden = true;
+          activityError.textContent = "";
+        }
+        activitySteps.innerHTML = "";
+        for (const item of (data.steps || [])) {
+          const li = document.createElement("li");
+          const t = item.at ? new Date(item.at).toLocaleTimeString() : "";
+          li.textContent = t ? `[${t}] ${item.step}` : item.step;
+          activitySteps.appendChild(li);
+        }
+      } catch {}
     }
 
     async function fetchHealth() {
@@ -1834,6 +1948,7 @@
       const res = await fetch("/api/accounts");
       if (!res.ok) throw new Error(`Failed to load accounts: ${await extractError(res)}`);
       renderAccounts(await res.json());
+      updateCommentFeatureAvailability();
     }
 
     const existingMediaSelect = document.getElementById("existing-media-select");
@@ -2000,6 +2115,12 @@
       editAutoReplyMode.value = post.auto_reply_mode || "OFF";
       document.getElementById("edit-auto-reply-keywords").value = post.auto_reply_keywords || "";
       document.getElementById("edit-auto-reply-message").value = post.auto_reply_message || "";
+      const editBrowser = isBrowserAccount(post.account_id);
+      editAutoReplyMode.disabled = editBrowser;
+      document.getElementById("edit-auto-reply-keywords").disabled = editBrowser;
+      document.getElementById("edit-auto-reply-message").disabled = editBrowser;
+      if (editBrowser) editAutoReplyMode.value = "OFF";
+      editAutoReplyDisabledNote.hidden = !editBrowser;
       setAutoReplyVisibility(editAutoReplyMode, editAutoReplyKeywordsField, editAutoReplyMessageField);
       editPostModal.hidden = false;
     }
@@ -2347,6 +2468,15 @@
           code.className = "mono";
           code.textContent = post.ig_media_id;
           mediaTd.appendChild(code);
+          if (post.ig_post_url) {
+            const link = document.createElement("a");
+            link.href = post.ig_post_url;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.textContent = "View post ↗";
+            link.style.cssText = "display:inline-block;margin-left:0.4rem;font-size:0.78rem;font-weight:600;color:var(--accent);text-decoration:none;";
+            mediaTd.appendChild(link);
+          }
         } else {
           mediaTd.textContent = "-";
         }
@@ -2691,7 +2821,10 @@
       activeCommentFilter = btn.dataset.commentFilter || "unanswered";
       fetchComments();
     });
-    commentAccountFilter.addEventListener("change", fetchComments);
+    commentAccountFilter.addEventListener("change", () => {
+      updateCommentFeatureAvailability();
+      fetchComments();
+    });
     commentSearchEl.addEventListener("input", () => {
       if (commentSearchTimer) clearTimeout(commentSearchTimer);
       commentSearchTimer = setTimeout(fetchComments, 250);
@@ -2988,6 +3121,7 @@
       try {
         const tasks = [
           fetchHealth(),
+          fetchActivity(),
           fetchSettings(),
           fetchAccounts(),
           fetchPosts(),
@@ -3147,6 +3281,12 @@
         let mediaAssetId = existingMediaId;
         let mediaWarning = null;
         if (!mediaAssetId) {
+          if (file.size > 8 * 1024 * 1024) {
+            showMessage(
+              `File size (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds 8 MB — compressing to max allowed…`,
+              "warn",
+            );
+          }
           const formData = new FormData();
           formData.append("file", file);
           const mediaRes = await fetch("/api/media", { method: "POST", body: formData });
