@@ -6,11 +6,16 @@ All runtime data (databases, uploaded media, and rolling audit logs) lives under
 
 ## Interactive Documentation & "Set Me Up" Wizard (GitHub Pages)
 
-A self-contained GitHub Pages site lives in [`docs/index.html`](docs/index.html) featuring:
-- **Overview** — what PostCue is, what it does, and how it works.
-- **Set Me Up (`#setup`)** — a step-by-step interactive wizard that tailors exact copy-paste commands for `uv`, Python `venv`, or Docker (Compose / `docker run`), and for Browser Login or Meta OAuth (with a light/dark mode toggle).
+> **Skip the wall of text — get set up in 2 minutes.**
+>
+> Explore the visual product overview or launch the guided step-by-step setup wizard tailored to your OS and preferred tool (`uv`, Python `venv`, or Docker):
+>
+> - **[PostCue Website & Overview](https://abhishekraha.github.io/PostCue/)**
+> - **[Launch the "Set Me Up" Wizard →](https://abhishekraha.github.io/PostCue/#setup)**
 
-To publish it on GitHub Pages: go to **Settings → Pages → Build and deployment**, set **Source** to *Deploy from a branch*, select your branch and `/docs` folder, then save.
+The self-contained site lives in [`docs/index.html`](docs/index.html) and supports both dark (default) and light mode.
+
+To publish updates on GitHub Pages: **Settings → Pages → Build and deployment → Deploy from a branch**, select your branch and `/docs` folder, then save.
 
 ## Key Features
 

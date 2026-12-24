@@ -143,6 +143,43 @@
       background: color-mix(in srgb, var(--accent) 10%, transparent);
     }
 
+    .theme-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.25rem 0.45rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      cursor: pointer;
+      color: var(--text-muted);
+    }
+    .theme-switch:hover { border-color: var(--accent); color: var(--text); }
+    .theme-switch svg { width: 14px; height: 14px; flex-shrink: 0; }
+    .theme-track {
+      position: relative;
+      width: 34px;
+      height: 18px;
+      border-radius: 999px;
+      background: var(--border);
+      transition: background 0.18s;
+    }
+    .theme-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+      transition: transform 0.18s ease;
+    }
+    :root[data-theme="dark"] .theme-track { background: var(--accent); }
+    :root[data-theme="dark"] .theme-thumb { transform: translateX(16px); }
+    :root[data-theme="dark"] .theme-switch .icon-moon { color: var(--accent-2); }
+    :root[data-theme="light"] .theme-switch .icon-sun { color: #d97706; }
+
     .btn {
       display: inline-flex;
       align-items: center;
@@ -485,7 +522,23 @@
         <button class="nav-btn active" type="button" data-route="overview">Overview</button>
         <button class="nav-btn" type="button" data-route="setup">Set Me Up</button>
         <a class="nav-btn" href="https://github.com/abhishekraha/PostCue" target="_blank" rel="noopener">GitHub</a>
-        <button class="nav-btn" type="button" id="theme-toggle" aria-label="Toggle light/dark mode" title="Toggle light/dark mode">Dark</button>
+        <button class="theme-switch" type="button" id="theme-toggle" role="switch" aria-checked="true" aria-label="Toggle dark mode" title="Toggle light/dark mode">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <line x1="12" y1="2" x2="12" y2="5"></line>
+            <line x1="12" y1="19" x2="12" y2="22"></line>
+            <line x1="4.93" y1="4.93" x2="7.05" y2="7.05"></line>
+            <line x1="16.95" y1="16.95" x2="19.07" y2="19.07"></line>
+            <line x1="2" y1="12" x2="5" y2="12"></line>
+            <line x1="19" y1="12" x2="22" y2="12"></line>
+            <line x1="4.93" y1="19.07" x2="7.05" y2="16.95"></line>
+            <line x1="16.95" y1="7.05" x2="19.07" y2="4.93"></line>
+          </svg>
+          <span class="theme-track" aria-hidden="true"><span class="theme-thumb"></span></span>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
       </nav>
     </div>
   </header>
@@ -1025,20 +1078,18 @@
 
     function effectiveTheme() {
       const explicit = document.documentElement.getAttribute("data-theme");
-      if (explicit === "light" || explicit === "dark") return explicit;
-      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      return explicit === "light" ? "light" : "dark";
     }
 
     function applyTheme(theme) {
-      if (theme === "light" || theme === "dark") {
-        document.documentElement.setAttribute("data-theme", theme);
-      } else {
-        document.documentElement.removeAttribute("data-theme");
-      }
-      themeToggleBtn.textContent = effectiveTheme() === "dark" ? "Light" : "Dark";
+      const next = theme === "light" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      themeToggleBtn.setAttribute("aria-checked", String(next === "dark"));
     }
 
-    try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { applyTheme(null); }
+    let initialTheme = "dark";
+    try { initialTheme = localStorage.getItem(THEME_KEY) || "dark"; } catch {}
+    applyTheme(initialTheme);
     themeToggleBtn.addEventListener("click", () => {
       const next = effectiveTheme() === "dark" ? "light" : "dark";
       try { localStorage.setItem(THEME_KEY, next); } catch {}
