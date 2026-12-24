@@ -793,12 +793,15 @@
   <script>
     const state = {
       step: 0,
-      runMode: "direct",    // "direct" | "docker"
+      runMode: "direct",    // "direct" | "docker" | "agent"
       pythonTool: "uv",     // "uv" | "venv"
       os: "windows",        // "windows" | "unix"
       dockerMode: "compose",// "compose" | "run"
       igMode: "browser",    // "browser" | "oauth" | "dev"
     };
+
+    const AGENT_SETUP_URL = "https://raw.githubusercontent.com/abhishekraha/PostCue/master/AGENT_SETUP.md";
+    const AGENT_SETUP_PROMPT = `Read ${AGENT_SETUP_URL} and follow its instructions to set up PostCue for me.`;
 
     const viewOverview = document.getElementById("view-overview");
     const viewSetup = document.getElementById("view-setup");
@@ -859,6 +862,12 @@
     });
 
     function getSteps() {
+      if (state.runMode === "agent") {
+        return [
+          { key: "runMode", title: "Choose how to run" },
+          { key: "agent", title: "AI agent setup" },
+        ];
+      }
       const steps = [
         { key: "runMode", title: "Choose how to run" },
         { key: "env", title: state.runMode === "docker" ? "Choose Docker style" : "Choose your OS" },
@@ -1061,6 +1070,11 @@
           <h2 style="margin:0 0 0.35rem;">How would you like to run PostCue?</h2>
           <p style="margin:0;color:var(--text-muted);font-size:0.92rem;">Pick whichever feels easiest. You can always switch later.</p>
           <div class="choice-grid">
+            <button type="button" class="choice-card ${state.runMode === "agent" ? "selected" : ""}" data-set="runMode" data-val="agent">
+              <strong>Let an AI agent set it up</strong>
+              <small>Copy one prompt for Claude Code, Codex, Cursor, or another coding agent. It detects available tools, asks setup choices, and verifies the app.</small>
+              <span class="choice-tag">Copy a prompt</span>
+            </button>
             <button type="button" class="choice-card ${state.runMode === "direct" && state.pythonTool === "uv" ? "selected" : ""}" data-multi="direct-uv">
               <strong>Run with uv</strong>
               <small>Fast, self-contained Python setup. Works on Windows, macOS, and Linux, including Playwright browser login.</small>
@@ -1073,6 +1087,23 @@
               <strong>Run via Docker</strong>
               <small>Isolated container setup for homelabs, servers, or if you don't want to manage Python environments.</small>
             </button>
+          </div>
+        `;
+      } else if (cur.key === "agent") {
+        wizardBody.innerHTML = `
+          <h2 style="margin:0 0 0.35rem;">Give this prompt to your AI agent</h2>
+          <p style="margin:0;color:var(--text-muted);font-size:0.92rem;">Paste this into Claude Code, Codex, Cursor, or another coding agent from any directory. It will detect your OS and installed tools, ask which setup path and workspace you prefer, guide any missing installs, and verify PostCue is running.</p>
+          <div class="step-list">
+            <div class="step-item">
+              <h4>Agent prompt</h4>
+              <p>Works with any agent that can read URLs or run shell commands.</p>
+              ${codeBlock(AGENT_SETUP_PROMPT)}
+            </div>
+            <div class="step-item">
+              <h4>What the agent will do</h4>
+              <p>Read <code class="inline">AGENT_SETUP.md</code> from the raw <code class="inline">master</code> branch, check for <code class="inline">uv</code>, Python 3.11+, Docker, and Git, then follow your chosen setup path without printing secrets.</p>
+              <p style="margin-bottom:0;"><a href="${AGENT_SETUP_URL}" target="_blank" rel="noopener" style="color:var(--accent);">Raw runbook URL</a> · <a href="https://github.com/abhishekraha/PostCue/blob/master/AGENT_SETUP.md" target="_blank" rel="noopener" style="color:var(--accent);">View on GitHub</a></p>
+            </div>
           </div>
         `;
       } else if (cur.key === "env") {
