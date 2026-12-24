@@ -1,6 +1,9 @@
 # Runtime data (SQLite DB + uploaded media)
 data/
 
+# Local planning and decision notes
+docs/superpowers/
+
 # Environment & secrets
 .env
 .env.local
