@@ -37,6 +37,8 @@
         --border: #252e40;
         --text: #f2f4f7;
         --text-muted: #98a2b3;
+        --accent: #818cf8;
+        --accent-2: #38bdf8;
         --success-bg: rgba(6, 118, 71, 0.18);
         --success-border: rgba(71, 205, 137, 0.35);
         --warn-bg: rgba(181, 71, 8, 0.18);
@@ -53,6 +55,8 @@
       --border: #252e40;
       --text: #f2f4f7;
       --text-muted: #98a2b3;
+      --accent: #818cf8;
+      --accent-2: #38bdf8;
       --success-bg: rgba(6, 118, 71, 0.18);
       --success-border: rgba(71, 205, 137, 0.35);
       --warn-bg: rgba(181, 71, 8, 0.18);
@@ -403,12 +407,19 @@
       border: 1px solid var(--success-border);
     }
 
-    .step-list { display: grid; gap: 1rem; margin-top: 0.75rem; }
+    .step-list {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1rem;
+      margin-top: 0.75rem;
+    }
     .step-item {
       border: 1px solid var(--border);
       border-radius: var(--radius-sm);
       padding: 0.95rem 1.05rem;
       background: var(--surface-subtle);
+      min-width: 0;
+      max-width: 100%;
     }
     .step-item h4 { margin: 0 0 0.3rem; font-size: 0.96rem; }
     .step-item p { margin: 0 0 0.55rem; font-size: 0.87rem; color: var(--text-muted); }
@@ -416,10 +427,12 @@
     .code-wrap {
       position: relative;
       margin-top: 0.45rem;
+      min-width: 0;
+      max-width: 100%;
     }
     pre {
       margin: 0;
-      padding: 0.95rem 4.5rem 0.95rem 1rem;
+      padding: 0.9rem 4.75rem 0.9rem 1rem;
       border-radius: var(--radius-sm);
       background: var(--code-bg);
       color: var(--code-text);
@@ -427,6 +440,9 @@
       font-size: 0.82rem;
       line-height: 1.55;
       overflow-x: auto;
+      max-width: 100%;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
     .copy-btn {
       position: absolute;
