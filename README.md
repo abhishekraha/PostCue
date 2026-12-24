@@ -16,13 +16,13 @@ Explore the product overview or use the guided setup wizard tailored to your ope
 
 ## Screenshots
 
-The screenshots below show PostCue running in Mock Mode with sample data.
+The screenshots below show PostCue running in Developer Mode with sample data.
 
 | Schedule and preview | Calendar and accounts |
 | --- | --- |
 | ![PostCue Schedule Post dashboard with image upload, caption templates, live preview, and time presets](docs/screenshots/app-schedule.webp) | ![PostCue Admin calendar view with color-coded posts and connected accounts](docs/screenshots/app-calendar.webp) |
 | **Settings, backup, and export** | **Initial account connection** |
-| ![PostCue App Settings modal with Mock Mode, Meta OAuth fields, backup, and CSV export](docs/screenshots/app-settings.webp) | ![PostCue first-run account connection screen with local password protection](docs/screenshots/app-onboarding.webp) |
+| ![PostCue App Settings modal with Developer Mode, Meta OAuth fields, backup, and CSV export](docs/screenshots/app-settings.webp) | ![PostCue first-run account connection screen with local password protection](docs/screenshots/app-onboarding.webp) |
 
 ## Features
 
@@ -31,6 +31,7 @@ The screenshots below show PostCue running in Mock Mode with sample data.
   - **Business / Creator (Meta OAuth):** official Graph API integration with tokens valid for up to 60 days and automatic renewal within `TOKEN_REFRESH_WINDOW_DAYS` (default: 7 days).
 - **Image uploads:** accepts JPEG, PNG, and WebP. JPEG files are stored unchanged. PNG and WebP files are converted to RGB JPEG (`quality=95`, `subsampling=0`), with transparency flattened onto a white background, and a warning is shown before and after upload.
 - **Local account passwords:** optional per-account PostCue password, separate from the Instagram password, protecting edits, scheduling, and workspace access.
+- **Comment inbox and replies:** reads root comments and nested replies for PostCue-published posts, defaults to Unanswered with All/Unread filters, and supports manual replies plus per-post auto-replies (`OFF`, `KEYWORDS` with case-insensitive comma-separated substring matching, or `ALL` for unanswered root comments). Only root-level comments can be replied to and each comment gets at most one account reply. Live Graph API comment features require reconnecting existing Professional API accounts to grant `instagram_business_manage_comments`.
 - **Creator workflow:** Schedule and Draft modes, quick time presets, reusable caption and hashtag templates, List and Calendar views, publish attempt history, CSV export, and JSON backup download.
 - **Audit logging and rotation:** structured audit logs are written to `data/logs/postcue.log` (configurable with `LOG_FILE`). Logs rotate on startup, at midnight, and at 5 MB, retaining 14 archives. Logs record HTTP requests, unlock and authentication failures, account changes, media uploads and conversions, drafts and schedules, publish attempts, and workspace switches. Passwords, tokens, and secrets are never logged.
 
@@ -52,9 +53,22 @@ To generate a key manually, run:
 python -m app.security generate-key
 ```
 
-`FERNET_KEY` can also be supplied through an operating system or container environment variable or a secret-retrieval wrapper before startup. By default, `ENABLE_EMBEDDED_WORKER=true`.
+`FERNET_KEY` can also be supplied through an operating system or container environment variable or a secret-retrieval wrapper before startup.
 
-For Docker, if `FERNET_KEY` is not set, the container generates one on first start and saves it to `data/.fernet_key`. Keep the mounted `data` directory to preserve the key and retain access to encrypted account tokens and sessions.
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `FERNET_KEY` | required | Fernet key used to encrypt tokens and browser sessions. |
+| `DEV_MODE` | `true` | `true` runs the isolated Developer Mode workspace and Dev Instagram simulator; `false` uses the live workspace. |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./data/postcue.db` | Live SQLite database; Developer Mode uses `data/postcue_dev.db` alongside it. |
+| `MEDIA_DIR` | `./data/media` | Live media directory; Developer Mode uses `data/media_dev/`. |
+| `LOG_FILE` | `./data/logs/postcue.log` | Rolling audit and application log file. |
+| `ENABLE_EMBEDDED_WORKER` | `true` | Run the due-post poller, token renewal, and comment sync inside the API process. |
+| `WORKER_POLL_INTERVAL_SECONDS` | `30` | Due-post and token-renewal polling interval. |
+| `COMMENT_SYNC_INTERVAL_SECONDS` | `60` | Comment sync and auto-reply interval when the worker is enabled. |
+| `IG_OAUTH_SCOPES` | `instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments` | OAuth scopes requested by **Connect Instagram**. |
+| `TOKEN_REFRESH_WINDOW_DAYS` | `7` | How early the worker renews expiring Meta OAuth tokens. |
+
+`DEV_MODE` has no legacy `MOCK_PUBLISH` alias. For Docker, if `FERNET_KEY` is not set, the container generates one on first start and saves it to `data/.fernet_key`. Keep the mounted `data` directory to preserve the key and retain access to encrypted account tokens and sessions.
 
 ## Running Locally
 
@@ -123,18 +137,28 @@ Compose loads settings from `.env` when present. If `FERNET_KEY` is not configur
 
 > **Note:** In headless Docker containers, use **Import Saved Session** under **Advanced connection options** for browser-based accounts, or use official Meta OAuth.
 
-## Mock Mode
+## Developer Mode
 
-For local development and testing without connecting a real Instagram account, enable Mock Mode by setting `MOCK_PUBLISH=true` in `.env` or by toggling it in the Settings panel. Mock Mode uses a separate SQLite database and media directory, so real accounts and posts are never mixed with test data:
+For local development and testing without connecting a real Instagram account, enable Developer Mode by setting `DEV_MODE=true` in `.env` or by toggling it in the Settings panel. Developer Mode uses a separate SQLite database and media directory, so real accounts and posts are never mixed with test data:
 
 - Live workspace: `data/postcue.db` and `data/media/`
-- Mock workspace: `data/postcue_mock.db` and `data/media_mock/`
+- Dev workspace: `data/postcue_dev.db` and `data/media_dev/`
+
+In Developer Mode, published posts simulate deterministic sample comments (including a nested reply), keyword/all auto-replies, and manual replies locally so the Comments inbox can be tested without Meta credentials.
+
+- **Dev Instagram** appears in the sidebar only in Developer Mode. It lists published dev posts with their image, caption, and comment threads.
+- Add fake comments as any Instagram username, reply as the connected account, and click **Sync comments** to run configured `KEYWORDS` / `ALL` auto-replies against new comments.
+- The same threads and replies appear in the **Comments** inbox, where you can filter Unanswered/All/Unread, search, mark read/unread, and send manual replies to root comments.
+
+For live Graph API comment access, reconnect existing Professional API accounts after upgrading so they grant `instagram_business_manage_comments`.
 
 ## Key URLs
 
-- `/` - PostCue dashboard with Schedule and Admin views
+- `/` - PostCue dashboard with Schedule, Admin, Comments, and (in Developer Mode) Dev Instagram views
 - `/docs` - Interactive OpenAPI and Swagger documentation
 - `/api/health` - Health check and active mode endpoint
+- `/api/comments` - Comment inbox API (`?filter=all|unanswered|unread`, optional `account_id` and `search`)
+- `/api/dev/instagram/posts` - Dev Instagram simulator API (Developer Mode only)
 
 ## Running Tests
 
