@@ -459,6 +459,41 @@
       color: var(--success);
     }
 
+    .screenshots-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+      align-items: start;
+    }
+    @media (max-width: 700px) {
+      .screenshots-grid { grid-template-columns: 1fr; }
+    }
+    .screenshot-card {
+      margin: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    .screenshot-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-bottom: 1px solid var(--border);
+    }
+    .screenshot-card figcaption {
+      padding: 0.85rem 1rem;
+      font-size: 0.86rem;
+      color: var(--text-muted);
+    }
+    .screenshot-card figcaption strong {
+      display: block;
+      margin-bottom: 0.15rem;
+      font-size: 0.93rem;
+      color: var(--text);
+    }
+
     .wizard-footer {
       display: flex;
       justify-content: space-between;
@@ -521,6 +556,7 @@
       <nav aria-label="Primary navigation">
         <button class="nav-btn active" type="button" data-route="overview">Overview</button>
         <button class="nav-btn" type="button" data-route="setup">Set Me Up</button>
+        <a class="nav-btn" href="#screenshots">Screenshots</a>
         <a class="nav-btn" href="https://github.com/abhishekraha/PostCue" target="_blank" rel="noopener">GitHub</a>
         <button class="theme-switch" type="button" id="theme-toggle" role="switch" aria-checked="true" aria-label="Toggle dark mode" title="Toggle light/dark mode">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -556,7 +592,31 @@
         </p>
         <div class="hero-actions">
           <button class="btn btn-primary" type="button" data-route="setup">Set Me Up →</button>
+          <a class="btn" href="#screenshots">View screenshots</a>
           <a class="btn" href="#how-it-works">How it works</a>
+        </div>
+      </section>
+
+      <section class="section" id="screenshots">
+        <h2 class="section-title">See PostCue in action</h2>
+        <p class="section-sub">A quick look at the dashboard in Mock Mode with sample data — schedule with live preview, plan on a calendar, tune settings, and connect accounts in one step.</p>
+        <div class="screenshots-grid">
+          <figure class="screenshot-card">
+            <img src="screenshots/app-schedule.webp" alt="PostCue Schedule Post dashboard with image upload, caption templates, live preview, and time presets" width="2560" height="2044" loading="lazy">
+            <figcaption><strong>Schedule with live preview</strong>Upload or reuse an image, write a caption with hashtag counts and templates, then pick a local date/time with quick presets.</figcaption>
+          </figure>
+          <figure class="screenshot-card">
+            <img src="screenshots/app-calendar.webp" alt="PostCue Admin calendar view with color-coded posts and connected accounts" width="2560" height="2272" loading="lazy">
+            <figcaption><strong>Calendar &amp; connected accounts</strong>Switch between List and Calendar views, filter by status, inspect post history, and manage accounts in one place.</figcaption>
+          </figure>
+          <figure class="screenshot-card">
+            <img src="screenshots/app-settings.webp" alt="PostCue App Settings modal with Mock Mode, Meta OAuth fields, backup, and CSV export" width="2560" height="1800" loading="lazy">
+            <figcaption><strong>Settings, backup &amp; export</strong>Toggle Mock Mode, store Meta OAuth credentials, download a JSON backup, or export your schedule as CSV.</figcaption>
+          </figure>
+          <figure class="screenshot-card">
+            <img src="screenshots/app-onboarding.webp" alt="PostCue first-run account connection screen with local password protection" width="2560" height="1520" loading="lazy">
+            <figcaption><strong>One-time account connection</strong>Connect a browser session or use advanced options for saved-session import, Meta OAuth, or a mock account.</figcaption>
+          </figure>
         </div>
       </section>
 
@@ -1103,6 +1163,10 @@
       } else if (hash === "#how-it-works") {
         setRoute("overview", { scrollTop: false, updateHash: false });
         const target = document.getElementById("how-it-works");
+        if (target) target.scrollIntoView({ behavior: "smooth" });
+      } else if (hash === "#screenshots") {
+        setRoute("overview", { scrollTop: false, updateHash: false });
+        const target = document.getElementById("screenshots");
         if (target) target.scrollIntoView({ behavior: "smooth" });
       } else {
         setRoute("overview", { scrollTop: hash === "#overview", updateHash: false });
