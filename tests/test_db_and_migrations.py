@@ -26,7 +26,14 @@ async def test_migrations_create_tables_and_pragmas_enabled(tmp_path: Path):
         assert journal.lower() == "wal"
         assert busy == 5000
         assert fks == 1
-        assert {"social_accounts", "media_assets", "scheduled_posts", "publish_attempts"}.issubset(tables)
+        assert {
+            "social_accounts",
+            "media_assets",
+            "scheduled_posts",
+            "publish_attempts",
+            "ig_comments",
+            "comment_replies",
+        }.issubset(tables)
     finally:
         await engine.dispose()
 

@@ -109,7 +109,7 @@ async def test_atomic_claim_prevents_double_claim(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_worker_publishes_mock_post_and_records_attempts(tmp_path: Path):
+async def test_worker_publishes_dev_post_and_records_attempts(tmp_path: Path):
     settings = _make_settings(tmp_path)
     run_migrations(settings.database_url)
     engine = create_db_engine(settings.database_url)
@@ -119,7 +119,7 @@ async def test_worker_publishes_mock_post_and_records_attempts(tmp_path: Path):
         post_id = await _seed_post(session_maker)
         count = await run_once(
             session_maker,
-            publisher=GraphApiPublisher(mock_publish=True),
+            publisher=GraphApiPublisher(dev_mode=True),
             cipher=cipher,
             settings=settings,
         )
@@ -130,8 +130,8 @@ async def test_worker_publishes_mock_post_and_records_attempts(tmp_path: Path):
                 await session.execute(select(PublishAttempt).where(PublishAttempt.post_id == post_id))
             ).scalars().all()
         assert post.status == PostStatus.PUBLISHED.value
-        assert post.ig_container_id.startswith("mock_container_")
-        assert post.ig_media_id.startswith("mock_media_")
+        assert post.ig_container_id.startswith("dev_container_")
+        assert post.ig_media_id.startswith("dev_media_")
         assert len(attempts) == 1
         assert attempts[0].status == PostStatus.PUBLISHED.value
     finally:
@@ -234,7 +234,7 @@ async def test_cancelled_post_is_never_claimed_or_published(tmp_path: Path):
         post_id = await _seed_post(session_maker, status=PostStatus.CANCELLED.value)
         count = await run_once(
             session_maker,
-            publisher=GraphApiPublisher(mock_publish=True),
+            publisher=GraphApiPublisher(dev_mode=True),
             cipher=cipher,
             settings=settings,
         )

@@ -9,6 +9,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from app.comments import sync_all_post_comments, sync_post_comments
 from app.config import Settings, ensure_data_dirs, get_log_file, get_settings
 from app.db import create_db_engine, create_session_maker, run_migrations
 from app.logging_config import configure_file_logging
@@ -143,7 +144,7 @@ async def process_claimed_post(
         access_token = cipher.decrypt(post.account.encrypted_access_token)
         is_browser = account_type == AccountType.PERSONAL_BROWSER.value
         active_publisher: Publisher = (
-            (browser_publisher or BrowserPublisher(mock_publish=settings.mock_publish))
+            (browser_publisher or BrowserPublisher(dev_mode=settings.dev_mode))
             if is_browser
             else publisher
         )
@@ -264,6 +265,16 @@ async def process_claimed_post(
             active_publisher.publisher_type,
             published.media_id,
         )
+        try:
+            await sync_post_comments(
+                session_maker,
+                post_id,
+                publisher=active_publisher,
+                cipher=cipher,
+                now=finished_at,
+            )
+        except Exception:
+            logger.exception("Initial comment sync failed after publishing post %s", post_id)
 
     except TransientPublishError as exc:
         new_retry_count = attempt_number
@@ -433,7 +444,14 @@ async def run_worker_loop(
 ) -> None:
     """Continuously poll for due posts and expiring tokens until `stop_event` is set."""
     interval = max(1, settings.worker_poll_interval_seconds)
-    logger.info("PostCue worker started (poll interval=%ss, mock=%s)", interval, settings.mock_publish)
+    comment_interval = max(1, settings.comment_sync_interval_seconds)
+    last_comment_sync: datetime | None = None
+    logger.info(
+        "PostCue worker started (poll interval=%ss, comment sync interval=%ss, dev=%s)",
+        interval,
+        comment_interval,
+        settings.dev_mode,
+    )
     while not stop_event.is_set():
         active_session_maker = getattr(app_state, "session_maker", session_maker) if app_state else session_maker
         active_publisher = getattr(app_state, "publisher", publisher) if app_state else publisher
@@ -459,6 +477,23 @@ async def run_worker_loop(
             )
             if count:
                 logger.info("Processed %d due post(s)", count)
+            now_cycle = utcnow()
+            if last_comment_sync is None or (now_cycle - last_comment_sync).total_seconds() >= comment_interval:
+                last_comment_sync = now_cycle
+                summary = await sync_all_post_comments(
+                    active_session_maker,
+                    publisher=active_publisher,
+                    cipher=cipher,
+                    settings=settings,
+                    now=now_cycle,
+                )
+                if summary.get("new_comments") or summary.get("auto_replies_sent"):
+                    logger.info(
+                        "Comment sync: new=%s auto_replies=%s synced_posts=%s",
+                        summary.get("new_comments", 0),
+                        summary.get("auto_replies_sent", 0),
+                        summary.get("synced_posts", 0),
+                    )
         except Exception:
             logger.exception("Unhandled error in worker poll cycle")
         try:
@@ -478,7 +513,7 @@ async def _run_standalone() -> None:
     engine = create_db_engine(settings.database_url)
     session_maker = create_session_maker(engine)
     publisher = GraphApiPublisher(
-        mock_publish=settings.mock_publish,
+        dev_mode=settings.dev_mode,
         api_version=settings.ig_graph_api_version,
         base_url=settings.ig_graph_api_base_url,
     )

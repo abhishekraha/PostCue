@@ -126,14 +126,14 @@ class InstagramOAuthClient:
         return f"{self.settings.public_base_url.rstrip('/')}/api/accounts/oauth/callback"
 
     def build_authorize_url(self, *, state: str) -> str:
-        if self.settings.mock_publish:
-            params = urlencode({"code": f"mock_code_{uuid4().hex[:8]}", "state": state})
+        if self.settings.dev_mode:
+            params = urlencode({"code": f"dev_code_{uuid4().hex[:8]}", "state": state})
             return f"{self.redirect_uri}?{params}"
 
         if not self.settings.meta_app_id or not self.settings.meta_app_secret:
             raise OAuthError(
                 "Instagram login is not configured yet. Open Settings in the UI to enter your "
-                "Meta App ID & Secret, or switch to Mock Mode to test locally."
+                "Meta App ID & Secret, or switch to Developer Mode to test locally."
             )
         params = urlencode(
             {
@@ -173,9 +173,9 @@ class InstagramOAuthClient:
         return payload
 
     async def exchange_code_for_short_lived_token(self, code: str) -> OAuthTokenResult:
-        if self.settings.mock_publish:
+        if self.settings.dev_mode:
             return OAuthTokenResult(
-                access_token=f"mock_short_{uuid4().hex[:12]}",
+                access_token=f"dev_short_{uuid4().hex[:12]}",
                 expires_in_seconds=3600,
             )
         payload = await self._request_json(
@@ -195,9 +195,9 @@ class InstagramOAuthClient:
         return OAuthTokenResult(access_token=str(token), expires_in_seconds=3600)
 
     async def exchange_for_long_lived_token(self, short_lived_token: str) -> OAuthTokenResult:
-        if self.settings.mock_publish:
+        if self.settings.dev_mode:
             return OAuthTokenResult(
-                access_token=f"mock_long_{uuid4().hex[:12]}",
+                access_token=f"dev_long_{uuid4().hex[:12]}",
                 expires_in_seconds=MAX_META_TOKEN_DAYS * _DEFAULT_SECONDS_PER_DAY,
             )
         base = self.settings.ig_graph_api_base_url.rstrip("/")
@@ -217,9 +217,9 @@ class InstagramOAuthClient:
         return OAuthTokenResult(access_token=str(token), expires_in_seconds=expires_in)
 
     async def refresh_long_lived_token(self, access_token: str) -> OAuthTokenResult:
-        if self.settings.mock_publish:
+        if self.settings.dev_mode:
             return OAuthTokenResult(
-                access_token=f"mock_refreshed_{uuid4().hex[:12]}",
+                access_token=f"dev_refreshed_{uuid4().hex[:12]}",
                 expires_in_seconds=MAX_META_TOKEN_DAYS * _DEFAULT_SECONDS_PER_DAY,
             )
         base = self.settings.ig_graph_api_base_url.rstrip("/")
@@ -238,9 +238,9 @@ class InstagramOAuthClient:
         return OAuthTokenResult(access_token=str(token), expires_in_seconds=expires_in)
 
     async def fetch_profile(self, access_token: str) -> InstagramProfile:
-        if self.settings.mock_publish:
+        if self.settings.dev_mode:
             suffix = uuid4().hex[:6]
-            return InstagramProfile(ig_user_id=f"mock_ig_{suffix}", username=f"mock_creator_{suffix}")
+            return InstagramProfile(ig_user_id=f"dev_ig_{suffix}", username=f"dev_creator_{suffix}")
         base = self.settings.ig_graph_api_base_url.rstrip("/")
         version = self.settings.ig_graph_api_version.strip("/")
         payload = await self._request_json(

@@ -23,7 +23,7 @@ def _make_settings(tmp_path: Path) -> Settings:
         media_dir=data_dir / "media",
         database_url=f"sqlite+aiosqlite:///{(data_dir / 'creator.db').as_posix()}",
         enable_embedded_worker=False,
-        mock_publish=True,
+        dev_mode=True,
         fernet_key=generate_fernet_key(),
     )
 
@@ -73,12 +73,12 @@ async def test_draft_duplicate_publish_now_and_csv_export(tmp_path: Path):
             assert dup["status"] == "DRAFT"
             assert dup["media_asset_id"] == media["id"]
 
-            # Publish Now runs immediately in mock mode
+            # Publish Now runs immediately in Developer Mode
             assert (await client.post(f"/api/posts/{draft['id']}/publish-now")).status_code == 401
             pub_res = await client.post(f"/api/posts/{draft['id']}/publish-now", headers=headers)
             assert pub_res.status_code == 200
             assert pub_res.json()["status"] == "PUBLISHED"
-            assert pub_res.json()["ig_media_id"].startswith("mock_media_")
+            assert pub_res.json()["ig_media_id"].startswith("dev_media_")
 
             # CSV export includes both rows
             csv_res = await client.get("/api/posts/export.csv")

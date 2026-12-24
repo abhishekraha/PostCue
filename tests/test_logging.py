@@ -110,7 +110,7 @@ async def test_audit_logs_record_auth_and_post_lifecycle_without_secrets(tmp_pat
         media_dir=tmp_path / "data" / "media",
         database_url=f"sqlite+aiosqlite:///{(tmp_path / 'data' / 'audit.db').as_posix()}",
         enable_embedded_worker=False,
-        mock_publish=True,
+        dev_mode=True,
         fernet_key=generate_fernet_key(),
     )
     app = create_app(settings)

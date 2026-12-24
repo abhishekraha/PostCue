@@ -39,7 +39,7 @@ def _make_settings(tmp_path: Path, **overrides) -> Settings:
         media_dir=data_dir / "media",
         database_url=f"sqlite+aiosqlite:///{(data_dir / 'browser.db').as_posix()}",
         enable_embedded_worker=False,
-        mock_publish=True,
+        dev_mode=True,
         fernet_key=generate_fernet_key(),
     )
     defaults.update(overrides)
@@ -63,7 +63,7 @@ async def test_browser_publisher_reports_missing_playwright(monkeypatch):
         raise BrowserPublisherUnavailableError("Playwright is not installed.")
 
     monkeypatch.setattr("app.publishers.browser._import_playwright", _fail_import)
-    pub = BrowserPublisher(mock_publish=False)
+    pub = BrowserPublisher(dev_mode=False)
     with pytest.raises(BrowserPublisherUnavailableError, match="Playwright is not installed"):
         await pub.capture_login_session()
 
@@ -85,7 +85,7 @@ async def test_browser_publisher_wraps_missing_chromium_binary(monkeypatch):
             return False
 
     monkeypatch.setattr("app.publishers.browser._import_playwright", lambda: _FakeCtx)
-    pub = BrowserPublisher(mock_publish=False)
+    pub = BrowserPublisher(dev_mode=False)
     with pytest.raises(Exception, match="playwright install chromium"):
         await pub.capture_login_session()
 
@@ -107,7 +107,7 @@ async def test_browser_publisher_formats_empty_exception_message(monkeypatch):
             return False
 
     monkeypatch.setattr("app.publishers.browser._import_playwright", lambda: _FakeCtx)
-    pub = BrowserPublisher(mock_publish=False)
+    pub = BrowserPublisher(dev_mode=False)
     with pytest.raises(Exception, match="NotImplementedError"):
         await pub.capture_login_session()
 
@@ -139,7 +139,7 @@ def test_run_with_subprocess_support_uses_proactor_on_windows_selector_loop():
 
 @pytest.mark.asyncio
 async def test_browser_login_and_session_import_endpoints(tmp_path: Path):
-    app = create_app(_make_settings(tmp_path, mock_publish=True))
+    app = create_app(_make_settings(tmp_path, dev_mode=True))
     async with app.router.lifespan_context(app):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             login_res = await client.post(
@@ -172,7 +172,7 @@ async def test_browser_login_and_session_import_endpoints(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_worker_routes_browser_account_and_skips_oauth_refresh(tmp_path: Path):
-    settings = _make_settings(tmp_path, mock_publish=True)
+    settings = _make_settings(tmp_path, dev_mode=True)
     run_migrations(settings.database_url)
     settings.media_dir.mkdir(parents=True, exist_ok=True)
     (settings.media_dir / "local_pic.jpg").write_bytes(b"fake-jpeg")
@@ -227,8 +227,8 @@ async def test_worker_routes_browser_account_and_skips_oauth_refresh(tmp_path: P
         # Must route to BrowserPublisher using local disk path
         processed = await run_once(
             session_maker,
-            publisher=GraphApiPublisher(mock_publish=True),
-            browser_publisher=BrowserPublisher(mock_publish=True),
+            publisher=GraphApiPublisher(dev_mode=True),
+            browser_publisher=BrowserPublisher(dev_mode=True),
             cipher=cipher,
             settings=settings,
             now=now,

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models import AccountType, PostStatus
+from app.models import AccountType, AutoReplyMode, PostStatus
 
 
 def local_to_utc(dt: datetime, user_timezone: str) -> datetime:
@@ -33,11 +33,11 @@ def _validate_tz(value: str) -> str:
 class HealthResponse(BaseModel):
     status: str
     db_ok: bool
-    mock_publish: bool
+    dev_mode: bool
 
 
 class AppSettingsResponse(BaseModel):
-    mock_publish: bool
+    dev_mode: bool
     meta_app_id: str
     has_meta_app_secret: bool
     public_base_url: str
@@ -45,7 +45,7 @@ class AppSettingsResponse(BaseModel):
 
 
 class AppSettingsUpdate(BaseModel):
-    mock_publish: bool | None = None
+    dev_mode: bool | None = None
     meta_app_id: str | None = None
     meta_app_secret: str | None = None
     public_base_url: str | None = None
@@ -92,6 +92,8 @@ class AccountResponse(BaseModel):
     token_validity_days: int
     auto_renew_token: bool
     has_local_password: bool = False
+    comments_last_synced_at: datetime | None = None
+    comments_last_error: str | None = None
     created_at: datetime
 
 
@@ -118,6 +120,9 @@ class PostCreate(BaseModel):
     scheduled_at: datetime
     user_timezone: str = Field(default="UTC", min_length=1, max_length=100)
     status: PostStatus = PostStatus.SCHEDULED
+    auto_reply_mode: AutoReplyMode = AutoReplyMode.OFF
+    auto_reply_keywords: str = Field(default="", max_length=1000)
+    auto_reply_message: str = Field(default="", max_length=2200)
 
     @field_validator("user_timezone")
     @classmethod
@@ -130,6 +135,9 @@ class PostUpdate(BaseModel):
     scheduled_at: datetime | None = None
     user_timezone: str | None = Field(default=None, min_length=1, max_length=100)
     status: PostStatus | None = None
+    auto_reply_mode: AutoReplyMode | None = None
+    auto_reply_keywords: str | None = Field(default=None, max_length=1000)
+    auto_reply_message: str | None = Field(default=None, max_length=2200)
 
     @field_validator("user_timezone")
     @classmethod
@@ -163,6 +171,9 @@ class PostResponse(BaseModel):
     status: PostStatus
     ig_container_id: str | None
     ig_media_id: str | None
+    auto_reply_mode: AutoReplyMode
+    auto_reply_keywords: str
+    auto_reply_message: str
     retry_count: int
     next_retry_at: datetime | None
     last_error: str | None
@@ -186,3 +197,120 @@ class CaptionTemplateResponse(BaseModel):
     name: str
     content: str
     created_at: datetime
+
+
+class CommentReplyResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    text: str
+    trigger: str
+    status: str
+    ig_reply_id: str | None
+    error_message: str | None
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class ThreadCommentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    ig_comment_id: str
+    author_username: str
+    author_ig_user_id: str | None
+    text: str
+    like_count: int
+    ig_created_at: datetime | None
+
+
+class CommentResponse(BaseModel):
+    id: str
+    account_id: str
+    account_handle: str
+    account_has_local_password: bool
+    post_id: str | None
+    post_caption: str
+    post_media_asset_id: str | None
+    ig_media_id: str | None
+    ig_comment_id: str
+    author_username: str
+    author_ig_user_id: str | None
+    text: str
+    like_count: int
+    ig_created_at: datetime | None
+    fetched_at: datetime
+    is_read: bool
+    is_answered: bool
+    is_own_comment: bool
+    source: str
+    thread_replies: list[ThreadCommentResponse] = Field(default_factory=list)
+    account_reply: CommentReplyResponse | None = None
+
+
+class CommentReplyCreate(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2200)
+
+    @field_validator("text")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Reply text cannot be empty.")
+        return cleaned
+
+
+class CommentUpdate(BaseModel):
+    is_read: bool
+
+
+class CommentSyncError(BaseModel):
+    account_id: str
+    handle: str
+    error: str
+
+
+class CommentSyncResponse(BaseModel):
+    synced_posts: int = 0
+    new_comments: int = 0
+    auto_replies_sent: int = 0
+    errors: list[CommentSyncError] = Field(default_factory=list)
+
+
+class CommentCountsResponse(BaseModel):
+    total: int = 0
+    unanswered: int = 0
+    unread: int = 0
+
+
+class DevInstagramCommentCreate(BaseModel):
+    author_username: str = Field(default="dev_visitor", max_length=100)
+    text: str = Field(..., min_length=1, max_length=2200)
+
+    @field_validator("author_username")
+    @classmethod
+    def clean_username(cls, v: str) -> str:
+        cleaned = (v or "").strip().lstrip("@")
+        return cleaned or "dev_visitor"
+
+    @field_validator("text")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Comment text cannot be empty.")
+        return cleaned
+
+
+class DevInstagramPostResponse(BaseModel):
+    id: str
+    account_id: str
+    account_handle: str
+    caption: str
+    media_asset_id: str
+    ig_media_id: str
+    published_at: datetime | None = None
+    auto_reply_mode: AutoReplyMode
+    auto_reply_keywords: str
+    auto_reply_message: str
+    comments: list[CommentResponse] = Field(default_factory=list)

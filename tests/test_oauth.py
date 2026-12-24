@@ -30,7 +30,7 @@ def _make_settings(tmp_path: Path, **overrides) -> Settings:
         media_dir=data_dir / "media",
         database_url=f"sqlite+aiosqlite:///{(data_dir / 'oauth.db').as_posix()}",
         enable_embedded_worker=False,
-        mock_publish=True,
+        dev_mode=True,
         fernet_key=generate_fernet_key(),
         public_base_url="https://example.com",
         token_refresh_window_days=7,
@@ -68,7 +68,7 @@ def test_should_refresh_token_respects_window():
 
 
 @pytest.mark.asyncio
-async def test_mock_oauth_start_callback_and_account_patch(tmp_path: Path):
+async def test_dev_oauth_start_callback_and_account_patch(tmp_path: Path):
     settings = _make_settings(tmp_path)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
@@ -136,7 +136,7 @@ async def test_live_oauth_client_calls_expected_meta_endpoints(tmp_path: Path):
 
     settings = _make_settings(
         tmp_path,
-        mock_publish=False,
+        dev_mode=False,
         meta_app_id="test_app_id",
         meta_app_secret="test_app_secret",
     )
@@ -160,7 +160,7 @@ async def test_live_oauth_client_calls_expected_meta_endpoints(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_worker_auto_renews_only_eligible_expiring_tokens(tmp_path: Path):
-    settings = _make_settings(tmp_path, mock_publish=True, token_refresh_window_days=7)
+    settings = _make_settings(tmp_path, dev_mode=True, token_refresh_window_days=7)
     run_migrations(settings.database_url)
     engine = create_db_engine(settings.database_url)
     session_maker = create_session_maker(engine)
@@ -213,7 +213,7 @@ async def test_worker_auto_renews_only_eligible_expiring_tokens(tmp_path: Path):
                 a.handle: a
                 for a in (await session.execute(select(SocialAccount))).scalars().all()
             }
-        assert cipher.decrypt(rows["@renew_me"].encrypted_access_token).startswith("mock_refreshed_")
+        assert cipher.decrypt(rows["@renew_me"].encrypted_access_token).startswith("dev_refreshed_")
         assert rows["@renew_me"].token_expires_at.replace(tzinfo=timezone.utc) == now + timedelta(days=30)
         assert cipher.decrypt(rows["@leave_me"].encrypted_access_token) == "old_token_2"
         assert cipher.decrypt(rows["@still_fresh"].encrypted_access_token) == "old_token_3"

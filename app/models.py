@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -19,6 +19,25 @@ def new_uuid() -> str:
 class AccountType(str, Enum):
     PROFESSIONAL_API = "PROFESSIONAL_API"
     PERSONAL_BROWSER = "PERSONAL_BROWSER"
+
+
+class AutoReplyMode(str, Enum):
+    OFF = "OFF"
+    KEYWORDS = "KEYWORDS"
+    ALL = "ALL"
+
+
+class CommentReplyStatus(str, Enum):
+    PENDING = "PENDING"
+    SENT = "SENT"
+    FAILED = "FAILED"
+
+
+class CommentReplyTrigger(str, Enum):
+    MANUAL = "MANUAL"
+    AUTO_KEYWORD = "AUTO_KEYWORD"
+    AUTO_ALL = "AUTO_ALL"
+    SYNCED = "SYNCED"
 
 
 class PostStatus(str, Enum):
@@ -51,6 +70,8 @@ class SocialAccount(Base):
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     token_validity_days: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     auto_renew_token: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    comments_last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    comments_last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     posts: Mapped[list[ScheduledPost]] = relationship(back_populates="account")
@@ -88,6 +109,11 @@ class ScheduledPost(Base):
     )
     ig_container_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ig_media_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    auto_reply_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=AutoReplyMode.OFF.value
+    )
+    auto_reply_keywords: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    auto_reply_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -137,3 +163,57 @@ class CaptionTemplate(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class IgComment(Base):
+    __tablename__ = "ig_comments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    account_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("social_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    post_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("scheduled_posts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    ig_media_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    ig_comment_id: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    parent_ig_comment_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    author_username: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    author_ig_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    like_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    ig_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="graph_api")
+    raw_payload: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+    account: Mapped[SocialAccount] = relationship()
+    post: Mapped[ScheduledPost | None] = relationship()
+    replies: Mapped[list[CommentReply]] = relationship(
+        back_populates="comment",
+        order_by="CommentReply.created_at",
+    )
+
+
+class CommentReply(Base):
+    __tablename__ = "comment_replies"
+    __table_args__ = (UniqueConstraint("comment_id", name="uq_comment_replies_comment_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    comment_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("ig_comments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    account_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("social_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    trigger: Mapped[str] = mapped_column(String(20), nullable=False, default=CommentReplyTrigger.MANUAL.value)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default=CommentReplyStatus.PENDING.value)
+    ig_reply_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    comment: Mapped[IgComment] = relationship(back_populates="replies")
+    account: Mapped[SocialAccount] = relationship()

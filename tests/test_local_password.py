@@ -23,7 +23,7 @@ def _make_settings(tmp_path: Path) -> Settings:
         media_dir=data_dir / "media",
         database_url=f"sqlite+aiosqlite:///{(data_dir / 'pw.db').as_posix()}",
         enable_embedded_worker=False,
-        mock_publish=True,
+        dev_mode=True,
         fernet_key=generate_fernet_key(),
     )
 
