@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PostCue — Self-Hosted Instagram Post Scheduler</title>
-  <meta name="description" content="Self-hosted, zero-DB-ops Instagram post scheduler with an interactive Set Me Up wizard.">
+  <meta name="description" content="Self-hosted, zero-DB-ops Instagram post scheduler and comment inbox with auto-replies, Developer Mode, and an interactive Set Me Up wizard.">
   <style>
     :root {
       --bg: #f5f7fb;
@@ -586,9 +586,9 @@
         <span class="badge">Self-hosted · Zero external DB · Free &amp; Open</span>
         <h1>Schedule Instagram posts from your own computer.</h1>
         <p>
-          <strong>PostCue</strong> is a self-hosted, zero-DB-ops Instagram post scheduler built with FastAPI, SQLite,
-          and a clean single-page dashboard. Draft, schedule, preview, and publish posts using either a one-time
-          browser login for personal/creator accounts or the official Meta Graph API.
+          <strong>PostCue</strong> is a self-hosted, zero-DB-ops Instagram post scheduler and comment inbox built with
+          FastAPI, SQLite, and a clean single-page dashboard. Draft, schedule, preview, publish, and reply to comments
+          using either a one-time browser login for personal/creator accounts or the official Meta Graph API.
         </p>
         <div class="hero-actions">
           <button class="btn btn-primary" type="button" data-route="setup">Set Me Up →</button>
@@ -599,7 +599,7 @@
 
       <section class="section" id="screenshots">
         <h2 class="section-title">See PostCue in action</h2>
-        <p class="section-sub">A quick look at the dashboard in Mock Mode with sample data — schedule with live preview, plan on a calendar, tune settings, and connect accounts in one step.</p>
+        <p class="section-sub">A quick look at the dashboard in Developer Mode with sample data — schedule with live preview, plan on a calendar, tune settings, and connect accounts in one step.</p>
         <div class="screenshots-grid">
           <figure class="screenshot-card">
             <img src="screenshots/app-schedule.webp" alt="PostCue Schedule Post dashboard with image upload, caption templates, live preview, and time presets" width="2560" height="2044" loading="lazy">
@@ -610,19 +610,19 @@
             <figcaption><strong>Calendar &amp; connected accounts</strong>Switch between List and Calendar views, filter by status, inspect post history, and manage accounts in one place.</figcaption>
           </figure>
           <figure class="screenshot-card">
-            <img src="screenshots/app-settings.webp" alt="PostCue App Settings modal with Mock Mode, Meta OAuth fields, backup, and CSV export" width="2560" height="1800" loading="lazy">
-            <figcaption><strong>Settings, backup &amp; export</strong>Toggle Mock Mode, store Meta OAuth credentials, download a JSON backup, or export your schedule as CSV.</figcaption>
+            <img src="screenshots/app-settings.webp" alt="PostCue App Settings modal with Developer Mode, Meta OAuth fields, backup, and CSV export" width="2560" height="1800" loading="lazy">
+            <figcaption><strong>Settings, backup &amp; export</strong>Toggle Developer Mode, store Meta OAuth credentials, download a JSON backup, or export your schedule as CSV.</figcaption>
           </figure>
           <figure class="screenshot-card">
             <img src="screenshots/app-onboarding.webp" alt="PostCue first-run account connection screen with local password protection" width="2560" height="1520" loading="lazy">
-            <figcaption><strong>One-time account connection</strong>Connect a browser session or use advanced options for saved-session import, Meta OAuth, or a mock account.</figcaption>
+            <figcaption><strong>One-time account connection</strong>Connect a browser session or use advanced options for saved-session import, Meta OAuth, or a dev account.</figcaption>
           </figure>
         </div>
       </section>
 
       <section class="section">
         <h2 class="section-title">What PostCue does</h2>
-        <p class="section-sub">Everything you need to plan and publish Instagram feed posts without handing credentials to a third-party SaaS.</p>
+        <p class="section-sub">Everything you need to plan, publish, and reply to Instagram feed posts without handing credentials to a third-party SaaS.</p>
         <div class="grid-3">
           <div class="card">
             <div class="icon-box">📅</div>
@@ -633,6 +633,16 @@
             <div class="icon-box">🔐</div>
             <h3>Two Connection Modes</h3>
             <p>Log in once via local Playwright browser for personal/creator accounts, or connect Business accounts via official Meta OAuth (auto-renewing up to 60 days).</p>
+          </div>
+          <div class="card">
+            <div class="icon-box">💬</div>
+            <h3>Comment Inbox &amp; Auto-Replies</h3>
+            <p>Read root comments and nested replies for PostCue-published posts, reply manually, and configure per-post <code class="inline">OFF</code>, <code class="inline">KEYWORDS</code>, or <code class="inline">ALL</code> auto-replies. Only unanswered root comments are eligible, with at most one reply per comment. Existing Professional API accounts must reconnect to grant <code class="inline">instagram_business_manage_comments</code>.</p>
+          </div>
+          <div class="card">
+            <div class="icon-box">🧪</div>
+            <h3>Developer Mode &amp; Dev Instagram</h3>
+            <p>Test locally in an isolated workspace with simulated publishing, deterministic sample comments, and a <strong>Dev Instagram</strong> view where you can add fake comments and reply as the connected account. Enable with <code class="inline">DEV_MODE=true</code>.</p>
           </div>
           <div class="card">
             <div class="icon-box">✨</div>
@@ -678,8 +688,8 @@
           </div>
           <div class="flow-step">
             <div class="flow-num">Step 4</div>
-            <strong>Publish &amp; Audit</strong>
-            <span>Posts publish via Graph API or headless Chromium. View attempt history, export CSV, or download a JSON backup.</span>
+            <strong>Publish, Reply &amp; Audit</strong>
+            <span>Posts publish via Graph API or headless Chromium. Sync comments, send manual or keyword/all auto-replies, view attempt history, export CSV, or download a JSON backup.</span>
           </div>
         </div>
       </section>
@@ -690,16 +700,18 @@
             <h3>Key URLs once running</h3>
             <p style="margin-bottom:0.5rem;">After starting PostCue on your machine, open:</p>
             <ul style="margin:0;padding-left:1.2rem;font-size:0.9rem;color:var(--text-muted);">
-              <li><code class="inline">http://localhost:8000/</code> — PostCue Dashboard (Schedule &amp; Admin)</li>
+              <li><code class="inline">http://localhost:8000/</code> — PostCue Dashboard (Schedule, Admin, Comments, and Dev Instagram in Developer Mode)</li>
               <li><code class="inline">http://localhost:8000/docs</code> — Interactive Swagger / OpenAPI docs</li>
               <li><code class="inline">http://localhost:8000/api/health</code> — Health &amp; active mode check</li>
+              <li><code class="inline">/api/comments</code> — Comment inbox API (defaults to unanswered; supports <code class="inline">all</code>, <code class="inline">unread</code>, account, and search filters)</li>
             </ul>
           </div>
           <div class="card">
             <h3>Data &amp; Credential Lifespan</h3>
             <ul style="margin:0;padding-left:1.2rem;font-size:0.9rem;color:var(--text-muted);">
               <li><strong>Personal / Browser login:</strong> lasts until Instagram expires or revokes the cookie (typically weeks to a few months). Does not auto-renew; just reconnect when prompted.</li>
-              <li><strong>Meta OAuth (Business/API):</strong> up to 60 days, auto-renewed by the worker within 7 days of expiry.</li>
+              <li><strong>Meta OAuth (Business/API):</strong> up to 60 days, auto-renewed by the worker within 7 days of expiry. Comment features require <code class="inline">instagram_business_manage_comments</code>, so reconnect existing accounts after upgrading.</li>
+              <li><strong>Developer Mode workspace:</strong> isolated <code class="inline">data/postcue_dev.db</code> and <code class="inline">data/media_dev/</code> when <code class="inline">DEV_MODE=true</code>.</li>
               <li>All runtime files live under <code class="inline">data/</code> (gitignored).</li>
             </ul>
           </div>
@@ -762,7 +774,7 @@
       pythonTool: "uv",     // "uv" | "venv"
       os: "windows",        // "windows" | "unix"
       dockerMode: "compose",// "compose" | "run"
-      igMode: "browser",    // "browser" | "oauth" | "mock"
+      igMode: "browser",    // "browser" | "oauth" | "dev"
     };
 
     const viewOverview = document.getElementById("view-overview");
@@ -829,9 +841,9 @@
           ? "python -m app.security generate-key"
           : "python3 -m app.security generate-key";
         const envCopy = isWin ? "Copy-Item .env.example .env" : "cp .env.example .env";
-        const envHint = state.igMode === "mock"
-          ? "MOCK_PUBLISH=true\nFERNET_KEY=<paste-generated-key>"
-          : "MOCK_PUBLISH=false\nFERNET_KEY=<paste-generated-key>";
+        const envHint = state.igMode === "dev"
+          ? "DEV_MODE=true\nFERNET_KEY=<paste-generated-key>"
+          : "DEV_MODE=false\nFERNET_KEY=<paste-generated-key>";
 
         if (state.dockerMode === "compose") {
           return `
@@ -857,8 +869,8 @@
         }
 
         const dockerRunCmd = isWin
-          ? 'docker build -t postcue .\ndocker run --rm -p 8000:8000 `\n  -e FERNET_KEY="<paste-generated-key>" `\n  -e MOCK_PUBLISH=' + (state.igMode === "mock" ? "true" : "false") + ' `\n  -v "${PWD}/data:/app/data" `\n  postcue'
-          : 'docker build -t postcue .\ndocker run --rm -p 8000:8000 \\\n  -e FERNET_KEY="<paste-generated-key>" \\\n  -e MOCK_PUBLISH=' + (state.igMode === "mock" ? "true" : "false") + ' \\\n  -v "${PWD}/data:/app/data" \\\n  postcue';
+          ? 'docker build -t postcue .\ndocker run --rm -p 8000:8000 `\n  -e FERNET_KEY="<paste-generated-key>" `\n  -e DEV_MODE=' + (state.igMode === "dev" ? "true" : "false") + ' `\n  -v "${PWD}/data:/app/data" `\n  postcue'
+          : 'docker build -t postcue .\ndocker run --rm -p 8000:8000 \\\n  -e FERNET_KEY="<paste-generated-key>" \\\n  -e DEV_MODE=' + (state.igMode === "dev" ? "true" : "false") + ' \\\n  -v "${PWD}/data:/app/data" \\\n  postcue';
         return `
           <div class="step-list">
             <div class="step-item">
@@ -935,7 +947,7 @@
         ? "Personal / Browser Login"
         : state.igMode === "oauth"
           ? "Official Meta OAuth"
-          : "Mock Mode (Sandbox)";
+          : "Developer Mode (Sandbox)";
       const connectSteps = state.igMode === "browser"
         ? `
           <div class="step-item">
@@ -954,7 +966,7 @@
           ? `
           <div class="step-item">
             <h4>1. Open <code class="inline">http://localhost:8000</code> → <em>Settings</em></h4>
-            <p>Turn off Mock Mode, enter your <strong>Meta App ID</strong>, <strong>Meta App Secret</strong>, and <strong>Public Base URL</strong>, then click <strong>Save Settings</strong>.</p>
+            <p>Turn off Developer Mode, enter your <strong>Meta App ID</strong>, <strong>Meta App Secret</strong>, and <strong>Public Base URL</strong>, then click <strong>Save Settings</strong>.</p>
           </div>
           <div class="step-item">
             <h4>2. Connect via Meta OAuth</h4>
@@ -967,15 +979,19 @@
           : `
           <div class="step-item">
             <h4>1. Open <code class="inline">http://localhost:8000</code></h4>
-            <p>You'll see the amber <strong>Mock Mode</strong> pill in the top bar. Mock mode uses its own isolated database (<code class="inline">data/postcue_mock.db</code>).</p>
+            <p>You'll see the amber <strong>Developer Mode</strong> pill in the top bar. Developer Mode uses its own isolated database (<code class="inline">data/postcue_dev.db</code>) and media directory (<code class="inline">data/media_dev/</code>).</p>
           </div>
           <div class="step-item">
-            <h4>2. Add a mock account</h4>
-            <p>Enter any handle (e.g. <code class="inline">@demo_account</code>) and click <strong>Add Instagram Account</strong> — no real login needed.</p>
+            <h4>2. Add a dev account</h4>
+            <p>Open <strong>Advanced connection options → Add Dev Account</strong>, enter any handle (e.g. <code class="inline">@demo_account</code>), and click <strong>Add Dev Account</strong> — no real login needed.</p>
           </div>
           <div class="step-item">
             <h4>3. Test scheduling safely</h4>
-            <p>Upload an image, save drafts, schedule posts, try <em>Publish Now</em>, and switch to <strong>Admin</strong> to inspect the Calendar, History, and CSV export.</p>
+            <p>Upload an image, save drafts, schedule posts, try <em>Publish Now</em>, and switch to <strong>Admin</strong> to inspect the Calendar, History, and CSV export. Published dev posts seed deterministic sample comments, including a nested reply.</p>
+          </div>
+          <div class="step-item">
+            <h4>4. Try comments in Dev Instagram</h4>
+            <p>Open <strong>Dev Instagram</strong> in the sidebar to see published dummy posts. Add a fake comment as any username, reply as the connected account, or click <strong>Sync comments</strong> to run configured keyword/all auto-replies against new comments. The same threads appear in the <strong>Comments</strong> inbox.</p>
           </div>`;
 
       return `
@@ -1058,7 +1074,7 @@
       } else if (cur.key === "igMode") {
         wizardBody.innerHTML = `
           <h2 style="margin:0 0 0.35rem;">How do you want to connect Instagram?</h2>
-          <p style="margin:0;color:var(--text-muted);font-size:0.92rem;">You can switch between Mock and Live workspaces anytime inside Settings.</p>
+          <p style="margin:0;color:var(--text-muted);font-size:0.92rem;">You can switch between Dev and Live workspaces anytime inside Settings.</p>
           <div class="choice-grid">
             <button type="button" class="choice-card ${state.igMode === "browser" ? "selected" : ""}" data-set="igMode" data-val="browser">
               <strong>Personal / Creator (Browser)</strong>
@@ -1071,7 +1087,7 @@
             </button>
           </div>
           <p style="margin:0.85rem 0 0;font-size:0.82rem;color:var(--text-muted);">
-            Developing or testing without a real account? You can switch to Mock Mode anytime inside <strong>Settings</strong> once the app is running.
+            Developing or testing without a real account? You can switch to Developer Mode anytime inside <strong>Settings</strong> once the app is running.
           </p>
         `;
       } else if (cur.key === "commands") {
@@ -1080,7 +1096,7 @@
           <div class="pill-row">
             <span class="summary-pill">${state.runMode === "docker" ? "Docker" : (state.pythonTool === "uv" ? "Direct (uv)" : "Direct (venv)")}</span>
             <span class="summary-pill">${state.runMode === "docker" ? (state.dockerMode === "compose" ? "Docker Compose" : "docker run") : (state.os === "windows" ? "Windows PowerShell" : "macOS / Linux")}</span>
-            <span class="summary-pill">${state.igMode === "browser" ? "Browser Login" : state.igMode === "oauth" ? "Meta OAuth" : "Mock Mode"}</span>
+            <span class="summary-pill">${state.igMode === "browser" ? "Browser Login" : state.igMode === "oauth" ? "Meta OAuth" : "Developer Mode"}</span>
           </div>
           ${buildCommandsHtml()}
         `;

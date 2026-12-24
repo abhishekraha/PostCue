@@ -23,6 +23,12 @@ class PublishResult:
     raw_payload: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class CommentReplyResult:
+    reply_id: str
+    raw_payload: dict[str, Any]
+
+
 class TransientPublishError(Exception):
     """Raised for retryable errors (rate limits, network glitches, 5xx responses)."""
 

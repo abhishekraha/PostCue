@@ -10,14 +10,14 @@ from datetime import timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
 from urllib.parse import urlencode
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -33,10 +33,22 @@ from app.config import (
 )
 from app.db import check_db_health, create_db_engine, create_session_maker, run_migrations
 from app.logging_config import configure_file_logging
+from app.comments import (
+    deliver_comment_reply,
+    is_own_author,
+    process_post_auto_replies,
+    sync_all_post_comments,
+    validate_auto_reply_settings,
+)
 from app.models import (
     AccountType,
     AppSetting,
+    AutoReplyMode,
     CaptionTemplate,
+    CommentReply,
+    CommentReplyStatus,
+    CommentReplyTrigger,
+    IgComment,
     MediaAsset,
     PostStatus,
     ScheduledPost,
@@ -68,12 +80,22 @@ from app.schemas import (
     BrowserSessionImportRequest,
     CaptionTemplateCreate,
     CaptionTemplateResponse,
+    CommentCountsResponse,
+    CommentReplyCreate,
+    CommentReplyResponse,
+    CommentResponse,
+    CommentSyncError,
+    CommentSyncResponse,
+    CommentUpdate,
     HealthResponse,
     MediaAssetResponse,
+    DevInstagramCommentCreate,
+    DevInstagramPostResponse,
     PostCreate,
     PostDetailResponse,
     PostResponse,
     PostUpdate,
+    ThreadCommentResponse,
     local_to_utc,
 )
 from app.security import TokenCipher, ensure_env_fernet_key, hash_local_password, verify_local_password
@@ -92,6 +114,7 @@ _QUIET_POLL_PATHS = {
     "/api/posts",
     "/api/media",
     "/api/templates",
+    "/api/comments",
 }
 
 
@@ -148,8 +171,8 @@ async def _apply_persisted_settings(
         raw = cipher.decrypt(row.value) if row.is_secret else row.value
         if raw is None:
             continue
-        if row.key == "mock_publish":
-            cfg.mock_publish = raw.lower() in {"1", "true", "yes"}
+        if row.key == "dev_mode":
+            cfg.dev_mode = raw.lower() in {"1", "true", "yes"}
         elif row.key == "meta_app_id":
             cfg.meta_app_id = raw
         elif row.key == "meta_app_secret":
@@ -162,7 +185,7 @@ async def _apply_persisted_settings(
 
 def _serialize_app_settings(cfg: Settings) -> AppSettingsResponse:
     return AppSettingsResponse(
-        mock_publish=cfg.mock_publish,
+        dev_mode=cfg.dev_mode,
         meta_app_id=cfg.meta_app_id,
         has_meta_app_secret=bool(cfg.meta_app_secret),
         public_base_url=cfg.public_base_url,
@@ -180,8 +203,18 @@ def _serialize_account(account: SocialAccount) -> AccountResponse:
         token_validity_days=account.token_validity_days,
         auto_renew_token=account.auto_renew_token,
         has_local_password=bool(account.local_password_hash),
+        comments_last_synced_at=account.comments_last_synced_at,
+        comments_last_error=account.comments_last_error,
         created_at=account.created_at,
     )
+
+
+def _require_dev_mode(request: Request) -> None:
+    if not request.app.state.settings.dev_mode:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Dev Instagram is only available in Developer Mode.",
+        )
 
 
 def _require_local_password(
@@ -216,6 +249,95 @@ def _require_local_password(
         )
 
 
+def _serialize_thread_comment(comment: IgComment) -> ThreadCommentResponse:
+    return ThreadCommentResponse(
+        id=comment.id,
+        ig_comment_id=comment.ig_comment_id,
+        author_username=comment.author_username,
+        author_ig_user_id=comment.author_ig_user_id,
+        text=comment.text,
+        like_count=comment.like_count,
+        ig_created_at=comment.ig_created_at,
+    )
+
+
+def _serialize_comment(comment: IgComment, nested: list[IgComment]) -> CommentResponse:
+    account = comment.account
+    post = comment.post
+    reply = comment.replies[0] if comment.replies else None
+    own_nested = [item for item in nested if account is not None and is_own_author(item, account)]
+    is_answered = (
+        reply is not None
+        and reply.status in {CommentReplyStatus.PENDING.value, CommentReplyStatus.SENT.value}
+    ) or bool(own_nested)
+    return CommentResponse(
+        id=comment.id,
+        account_id=comment.account_id,
+        account_handle=account.handle if account else "",
+        account_has_local_password=bool(account and account.local_password_hash),
+        post_id=comment.post_id,
+        post_caption=post.caption if post else "",
+        post_media_asset_id=post.media_asset_id if post else None,
+        ig_media_id=comment.ig_media_id,
+        ig_comment_id=comment.ig_comment_id,
+        author_username=comment.author_username,
+        author_ig_user_id=comment.author_ig_user_id,
+        text=comment.text,
+        like_count=comment.like_count,
+        ig_created_at=comment.ig_created_at,
+        fetched_at=comment.fetched_at,
+        is_read=comment.is_read,
+        is_answered=is_answered,
+        is_own_comment=bool(account is not None and is_own_author(comment, account)),
+        source=comment.source,
+        thread_replies=[
+            _serialize_thread_comment(item)
+            for item in nested
+            if not (account is not None and is_own_author(item, account))
+        ],
+        account_reply=CommentReplyResponse.model_validate(reply) if reply is not None else None,
+    )
+
+
+async def _load_nested_comments(
+    session: AsyncSession,
+    roots: list[IgComment],
+) -> dict[str, list[IgComment]]:
+    root_ig_ids = [root.ig_comment_id for root in roots]
+    if not root_ig_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(IgComment)
+            .where(IgComment.parent_ig_comment_id.in_(root_ig_ids))
+            .order_by(IgComment.ig_created_at.asc(), IgComment.fetched_at.asc())
+        )
+    ).scalars().all()
+    nested: dict[str, list[IgComment]] = {}
+    for row in rows:
+        if row.parent_ig_comment_id:
+            nested.setdefault(row.parent_ig_comment_id, []).append(row)
+    return nested
+
+
+async def _load_comment_response(session: AsyncSession, comment_id: str) -> CommentResponse | None:
+    stmt = (
+        select(IgComment)
+        .options(
+            selectinload(IgComment.replies),
+            selectinload(IgComment.post),
+            selectinload(IgComment.account),
+        )
+        .where(IgComment.id == comment_id)
+        .execution_options(populate_existing=True)
+    )
+    comment = (await session.execute(stmt)).scalar_one_or_none()
+    if comment is None:
+        return None
+    nested_map = await _load_nested_comments(session, [comment])
+    return _serialize_comment(comment, nested_map.get(comment.ig_comment_id, []))
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or get_settings()
 
@@ -232,43 +354,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if mode_file.exists():
             try:
                 saved_mode = json.loads(mode_file.read_text(encoding="utf-8"))
-                if isinstance(saved_mode.get("mock_publish"), bool):
-                    app_settings.mock_publish = saved_mode["mock_publish"]
+                if isinstance(saved_mode.get("dev_mode"), bool):
+                    app_settings.dev_mode = saved_mode["dev_mode"]
             except (OSError, json.JSONDecodeError):
                 logger.warning("Could not read workspace mode file %s; using default", mode_file)
 
-        live_db_url = get_workspace_database_url(app_settings, is_mock=False)
-        mock_db_url = get_workspace_database_url(app_settings, is_mock=True)
+        live_db_url = get_workspace_database_url(app_settings, is_dev=False)
+        dev_db_url = get_workspace_database_url(app_settings, is_dev=True)
         run_migrations(live_db_url)
-        run_migrations(mock_db_url)
+        run_migrations(dev_db_url)
 
         live_engine = create_db_engine(live_db_url)
-        mock_engine = create_db_engine(mock_db_url)
+        dev_engine = create_db_engine(dev_db_url)
         live_session_maker = create_session_maker(live_engine)
-        mock_session_maker = create_session_maker(mock_engine)
-        live_storage = LocalStorage(get_workspace_media_dir(app_settings, is_mock=False))
-        mock_storage = LocalStorage(get_workspace_media_dir(app_settings, is_mock=True))
+        dev_session_maker = create_session_maker(dev_engine)
+        live_storage = LocalStorage(get_workspace_media_dir(app_settings, is_dev=False))
+        dev_storage = LocalStorage(get_workspace_media_dir(app_settings, is_dev=True))
 
         # Apply persisted non-mode settings from the live DB (keeps Meta App credentials shared).
-        saved_mock = app_settings.mock_publish
+        saved_dev = app_settings.dev_mode
         await _apply_persisted_settings(live_session_maker, app_settings, cipher)
         if mode_file.exists():
-            app_settings.mock_publish = saved_mock
+            app_settings.dev_mode = saved_dev
 
         app.state.workspaces = {
             "live": {"engine": live_engine, "session_maker": live_session_maker, "storage": live_storage},
-            "mock": {"engine": mock_engine, "session_maker": mock_session_maker, "storage": mock_storage},
+            "dev": {"engine": dev_engine, "session_maker": dev_session_maker, "storage": dev_storage},
         }
-        active_key = "mock" if app_settings.mock_publish else "live"
+        active_key = "dev" if app_settings.dev_mode else "live"
         active_ws = app.state.workspaces[active_key]
 
         publisher = GraphApiPublisher(
-            mock_publish=app_settings.mock_publish,
+            dev_mode=app_settings.dev_mode,
             api_version=app_settings.ig_graph_api_version,
             base_url=app_settings.ig_graph_api_base_url,
         )
         oauth_client = InstagramOAuthClient(app_settings)
-        browser_publisher = BrowserPublisher(mock_publish=app_settings.mock_publish)
+        browser_publisher = BrowserPublisher(dev_mode=app_settings.dev_mode)
 
         app.state.settings = app_settings
         app.state.cipher = cipher
@@ -278,7 +400,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.publisher = publisher
         app.state.oauth_client = oauth_client
         app.state.browser_publisher = browser_publisher
-        logger.info("Active workspace=%s db=%s", active_key, mock_db_url if app_settings.mock_publish else live_db_url)
+        logger.info("Active workspace=%s db=%s", active_key, dev_db_url if app_settings.dev_mode else live_db_url)
 
         stop_event = asyncio.Event()
         worker_task: asyncio.Task | None = None
@@ -304,7 +426,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except asyncio.CancelledError:
                     pass
             await live_engine.dispose()
-            await mock_engine.dispose()
+            await dev_engine.dispose()
 
     app = FastAPI(
         title="PostCue",
@@ -357,7 +479,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cfg: Settings = Depends(get_settings_dep),
     ) -> HealthResponse:
         db_ok = await check_db_health(session)
-        return HealthResponse(status="ok" if db_ok else "error", db_ok=db_ok, mock_publish=cfg.mock_publish)
+        return HealthResponse(status="ok" if db_ok else "error", db_ok=db_ok, dev_mode=cfg.dev_mode)
 
     @app.get("/api/stats", tags=["health"])
     async def get_stats(session: AsyncSession = Depends(get_session)) -> dict:
@@ -430,6 +552,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "user_timezone": p.user_timezone,
                     "status": p.status,
                     "ig_media_id": p.ig_media_id,
+                    "auto_reply_mode": p.auto_reply_mode,
+                    "auto_reply_keywords": p.auto_reply_keywords,
+                    "auto_reply_message": p.auto_reply_message,
                     "retry_count": p.retry_count,
                 }
                 for p in posts
@@ -456,9 +581,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cipher: TokenCipher = Depends(get_cipher_dep),
     ) -> AppSettingsResponse:
         updates: dict[str, tuple[str, bool]] = {}
-        if payload.mock_publish is not None:
-            cfg.mock_publish = payload.mock_publish
-            updates["mock_publish"] = ("true" if payload.mock_publish else "false", False)
+        if payload.dev_mode is not None:
+            cfg.dev_mode = payload.dev_mode
+            updates["dev_mode"] = ("true" if payload.dev_mode else "false", False)
         if payload.meta_app_id is not None:
             cfg.meta_app_id = payload.meta_app_id.strip()
             updates["meta_app_id"] = (cfg.meta_app_id, False)
@@ -487,20 +612,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await settings_session.commit()
 
         # Hot-reload publisher, OAuth client, and active workspace DB without requiring restart
-        request.app.state.publisher.mock_publish = cfg.mock_publish
+        request.app.state.publisher.dev_mode = cfg.dev_mode
         request.app.state.publisher.publisher_type = (
-            "graph_api_mock" if cfg.mock_publish else "graph_api"
+            "graph_api_dev" if cfg.dev_mode else "graph_api"
         )
         request.app.state.oauth_client = InstagramOAuthClient(cfg)
-        request.app.state.browser_publisher.mock_publish = cfg.mock_publish
-        if payload.mock_publish is not None:
-            ws_key = "mock" if cfg.mock_publish else "live"
+        request.app.state.browser_publisher.dev_mode = cfg.dev_mode
+        if payload.dev_mode is not None:
+            ws_key = "dev" if cfg.dev_mode else "live"
             active_ws = request.app.state.workspaces[ws_key]
             request.app.state.engine = active_ws["engine"]
             request.app.state.session_maker = active_ws["session_maker"]
             request.app.state.storage = active_ws["storage"]
             get_workspace_mode_file(cfg).write_text(
-                json.dumps({"mock_publish": cfg.mock_publish}),
+                json.dumps({"dev_mode": cfg.dev_mode}),
                 encoding="utf-8",
             )
             audit_logger.info("WORKSPACE_SWITCHED workspace=%s ip=%s", ws_key, _client_ip(request))
@@ -1102,6 +1227,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         media = await session.get(MediaAsset, payload.media_asset_id)
         if media is None:
             raise HTTPException(status_code=404, detail="Media asset not found")
+        try:
+            validate_auto_reply_settings(
+                payload.auto_reply_mode.value,
+                payload.auto_reply_keywords,
+                payload.auto_reply_message,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 
         initial_status = (
             payload.status.value
@@ -1116,6 +1249,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             scheduled_at=scheduled_utc,
             user_timezone=payload.user_timezone,
             status=initial_status,
+            auto_reply_mode=payload.auto_reply_mode.value,
+            auto_reply_keywords=payload.auto_reply_keywords.strip(),
+            auto_reply_message=payload.auto_reply_message.strip(),
         )
         session.add(post)
         await session.commit()
@@ -1136,6 +1272,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def update_post(
         post_id: str,
         payload: PostUpdate,
+        request: Request,
         x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
         session: AsyncSession = Depends(get_session),
     ) -> ScheduledPost:
@@ -1145,7 +1282,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         account = await session.get(SocialAccount, post.account_id)
         if account is not None:
             _require_local_password(account, x_account_password)
-        if post.status not in {PostStatus.DRAFT.value, PostStatus.SCHEDULED.value}:
+
+        auto_reply_touched = any(
+            value is not None
+            for value in (
+                payload.auto_reply_mode,
+                payload.auto_reply_keywords,
+                payload.auto_reply_message,
+            )
+        )
+        next_mode = (
+            payload.auto_reply_mode.value if payload.auto_reply_mode is not None else post.auto_reply_mode
+        )
+        next_keywords = (
+            payload.auto_reply_keywords.strip()
+            if payload.auto_reply_keywords is not None
+            else post.auto_reply_keywords
+        )
+        next_message = (
+            payload.auto_reply_message.strip()
+            if payload.auto_reply_message is not None
+            else post.auto_reply_message
+        )
+        if auto_reply_touched:
+            try:
+                validate_auto_reply_settings(next_mode, next_keywords, next_message)
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+
+        has_protected_changes = any(
+            value is not None
+            for value in (payload.caption, payload.scheduled_at, payload.user_timezone, payload.status)
+        )
+        if post.status not in {PostStatus.DRAFT.value, PostStatus.SCHEDULED.value} and has_protected_changes:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Cannot edit post in status {post.status}.",
@@ -1159,16 +1328,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             post.scheduled_at = local_to_utc(payload.scheduled_at, post.user_timezone)
         if payload.status is not None and payload.status in {PostStatus.DRAFT, PostStatus.SCHEDULED}:
             post.status = payload.status.value
+        if payload.auto_reply_mode is not None:
+            post.auto_reply_mode = next_mode
+        if payload.auto_reply_keywords is not None:
+            post.auto_reply_keywords = next_keywords
+        if payload.auto_reply_message is not None:
+            post.auto_reply_message = next_message
         post.updated_at = utcnow()
         await session.commit()
         await session.refresh(post)
+        if (
+            auto_reply_touched
+            and post.status == PostStatus.PUBLISHED.value
+            and post.auto_reply_mode != AutoReplyMode.OFF.value
+        ):
+            try:
+                await process_post_auto_replies(
+                    request.app.state.session_maker,
+                    post.id,
+                    publisher=request.app.state.publisher,
+                    cipher=request.app.state.cipher,
+                )
+            except Exception:
+                logger.exception("Auto-reply processing failed after updating post %s", post.id)
         audit_logger.info(
-            "POST_UPDATED post_id=%s account=%s status=%s scheduled_at=%s caption=%r",
+            "POST_UPDATED post_id=%s account=%s status=%s scheduled_at=%s caption=%r auto_reply_mode=%s",
             post.id,
             account.handle if account else post.account_id,
             post.status,
             post.scheduled_at.isoformat() if post.scheduled_at else None,
             _preview(post.caption),
+            post.auto_reply_mode,
         )
         return post
 
@@ -1311,6 +1501,410 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await session.commit()
         await session.refresh(copy)
         return copy
+
+    async def _list_all_comment_payloads(
+        session: AsyncSession,
+        *,
+        account_id: str | None = None,
+    ) -> list[CommentResponse]:
+        stmt = (
+            select(IgComment)
+            .options(
+                selectinload(IgComment.replies),
+                selectinload(IgComment.post),
+                selectinload(IgComment.account),
+            )
+            .where(IgComment.parent_ig_comment_id.is_(None))
+            .order_by(func.coalesce(IgComment.ig_created_at, IgComment.fetched_at).desc())
+        )
+        if account_id:
+            stmt = stmt.where(IgComment.account_id == account_id)
+        roots = [row for row in (await session.execute(stmt)).scalars().all() if row.account is not None]
+        nested_map = await _load_nested_comments(session, roots)
+        results: list[CommentResponse] = []
+        for root in roots:
+            if is_own_author(root, root.account):
+                continue
+            results.append(_serialize_comment(root, nested_map.get(root.ig_comment_id, [])))
+        return results
+
+    @app.get("/api/comments/counts", response_model=CommentCountsResponse, tags=["comments"])
+    async def comment_counts(
+        account_id: str | None = Query(default=None),
+        session: AsyncSession = Depends(get_session),
+    ) -> CommentCountsResponse:
+        payloads = await _list_all_comment_payloads(session, account_id=account_id)
+        return CommentCountsResponse(
+            total=len(payloads),
+            unanswered=sum(1 for item in payloads if not item.is_answered),
+            unread=sum(1 for item in payloads if not item.is_read),
+        )
+
+    @app.get("/api/comments", response_model=list[CommentResponse], tags=["comments"])
+    async def list_comments(
+        filter: Literal["all", "unanswered", "unread"] = Query(default="unanswered"),
+        account_id: str | None = Query(default=None),
+        search: str | None = Query(default=None, max_length=200),
+        session: AsyncSession = Depends(get_session),
+    ) -> list[CommentResponse]:
+        payloads = await _list_all_comment_payloads(session, account_id=account_id)
+        search_lower = (search or "").strip().lower()
+        results: list[CommentResponse] = []
+        for payload in payloads:
+            if filter == "unanswered" and payload.is_answered:
+                continue
+            if filter == "unread" and payload.is_read:
+                continue
+            if search_lower:
+                haystack = " ".join(
+                    [
+                        payload.text,
+                        payload.author_username,
+                        payload.post_caption,
+                        payload.account_handle,
+                        " ".join(item.text for item in payload.thread_replies),
+                    ]
+                ).lower()
+                if search_lower not in haystack:
+                    continue
+            results.append(payload)
+        return results
+
+    @app.post("/api/comments/sync", response_model=CommentSyncResponse, tags=["comments"])
+    async def sync_comments(
+        request: Request,
+        account_id: str | None = Query(default=None),
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
+        session: AsyncSession = Depends(get_session),
+    ) -> CommentSyncResponse:
+        account_ids: list[str] | None = None
+        pre_errors: list[dict[str, str]] = []
+        if account_id:
+            account = await session.get(SocialAccount, account_id)
+            if account is None:
+                raise HTTPException(status_code=404, detail="Account not found")
+            _require_local_password(account, x_account_password)
+            account_ids = [account.id]
+        else:
+            accounts = list((await session.execute(select(SocialAccount))).scalars().all())
+            account_ids = []
+            for acct in accounts:
+                if not acct.local_password_hash:
+                    account_ids.append(acct.id)
+                    continue
+                if x_account_password and verify_local_password(x_account_password, acct.local_password_hash):
+                    account_ids.append(acct.id)
+                    continue
+                pre_errors.append(
+                    {
+                        "account_id": acct.id,
+                        "handle": acct.handle,
+                        "error": f"Local password required for account {acct.handle}.",
+                    }
+                )
+
+        summary = await sync_all_post_comments(
+            request.app.state.session_maker,
+            publisher=request.app.state.publisher,
+            cipher=request.app.state.cipher,
+            settings=request.app.state.settings,
+            account_ids=account_ids,
+        )
+        if pre_errors:
+            summary["errors"] = pre_errors + list(summary.get("errors") or [])
+        audit_logger.info(
+            "COMMENTS_SYNCED synced_posts=%s new_comments=%s auto_replies_sent=%s errors=%d",
+            summary.get("synced_posts", 0),
+            summary.get("new_comments", 0),
+            summary.get("auto_replies_sent", 0),
+            len(summary.get("errors") or []),
+        )
+        return CommentSyncResponse(**summary)
+
+    @app.post(
+        "/api/comments/{comment_id}/reply",
+        response_model=CommentResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["comments"],
+    )
+    async def reply_to_comment(
+        comment_id: str,
+        payload: CommentReplyCreate,
+        request: Request,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
+        session: AsyncSession = Depends(get_session),
+    ) -> CommentResponse:
+        stmt = (
+            select(IgComment)
+            .options(
+                selectinload(IgComment.replies),
+                selectinload(IgComment.post),
+                selectinload(IgComment.account),
+            )
+            .where(IgComment.id == comment_id)
+        )
+        comment = (await session.execute(stmt)).scalar_one_or_none()
+        if comment is None:
+            raise HTTPException(status_code=404, detail="Comment not found")
+        if comment.parent_ig_comment_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only root-level comments can be replied to.",
+            )
+        account = comment.account
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found")
+        _require_local_password(account, x_account_password)
+        if is_own_author(comment, account):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot reply to your own comment.",
+            )
+        nested_map = await _load_nested_comments(session, [comment])
+        if any(is_own_author(item, account) for item in nested_map.get(comment.ig_comment_id, [])):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This comment already has a reply from this account.",
+            )
+        existing_reply = comment.replies[0] if comment.replies else None
+        if existing_reply is not None and existing_reply.status != CommentReplyStatus.FAILED.value:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This comment already has a reply from this account.",
+            )
+
+        now = utcnow()
+        db_comment_id = comment.id
+        ig_comment_id = comment.ig_comment_id
+        account_handle = account.handle
+        if existing_reply is not None:
+            existing_reply.text = payload.text
+            existing_reply.trigger = CommentReplyTrigger.MANUAL.value
+            existing_reply.status = CommentReplyStatus.PENDING.value
+            existing_reply.ig_reply_id = None
+            existing_reply.error_message = None
+            existing_reply.sent_at = None
+            existing_reply.created_at = now
+            reply_id = existing_reply.id
+        else:
+            reply_id = new_uuid()
+            session.add(
+                CommentReply(
+                    id=reply_id,
+                    comment_id=db_comment_id,
+                    account_id=account.id,
+                    text=payload.text,
+                    trigger=CommentReplyTrigger.MANUAL.value,
+                    status=CommentReplyStatus.PENDING.value,
+                    created_at=now,
+                )
+            )
+        comment.is_read = True
+        await session.commit()
+
+        sent = await deliver_comment_reply(
+            request.app.state.session_maker,
+            reply_id,
+            publisher=request.app.state.publisher,
+            cipher=request.app.state.cipher,
+            now=now,
+        )
+        audit_logger.info(
+            "COMMENT_REPLIED comment_id=%s ig_comment_id=%s account=%s status=%s",
+            db_comment_id,
+            ig_comment_id,
+            account_handle,
+            "SENT" if sent else "FAILED",
+        )
+        session.expire_all()
+        refreshed = await _load_comment_response(session, db_comment_id)
+        if refreshed is None:
+            raise HTTPException(status_code=404, detail="Comment not found")
+        if not sent:
+            error_detail = (
+                refreshed.account_reply.error_message
+                if refreshed.account_reply is not None
+                else None
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=error_detail or "Failed to send reply to Instagram.",
+            )
+        return refreshed
+
+    @app.patch("/api/comments/{comment_id}", response_model=CommentResponse, tags=["comments"])
+    async def update_comment(
+        comment_id: str,
+        payload: CommentUpdate,
+        request: Request,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
+        session: AsyncSession = Depends(get_session),
+    ) -> CommentResponse:
+        stmt = (
+            select(IgComment)
+            .options(selectinload(IgComment.replies), selectinload(IgComment.post), selectinload(IgComment.account))
+            .where(IgComment.id == comment_id)
+        )
+        comment = (await session.execute(stmt)).scalar_one_or_none()
+        if comment is None:
+            raise HTTPException(status_code=404, detail="Comment not found")
+        account = comment.account
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found")
+        _require_local_password(account, x_account_password)
+        comment.is_read = payload.is_read
+        await session.commit()
+        refreshed = await _load_comment_response(session, comment.id)
+        if refreshed is None:
+            raise HTTPException(status_code=404, detail="Comment not found")
+        audit_logger.info(
+            "COMMENT_UPDATED comment_id=%s is_read=%s account=%s",
+            comment.id,
+            payload.is_read,
+            account.handle,
+        )
+        return refreshed
+
+    @app.get(
+        "/api/dev/instagram/posts",
+        response_model=list[DevInstagramPostResponse],
+        tags=["dev"],
+    )
+    async def list_dev_instagram_posts(
+        request: Request,
+        session: AsyncSession = Depends(get_session),
+    ) -> list[DevInstagramPostResponse]:
+        _require_dev_mode(request)
+        posts = list(
+            (
+                await session.execute(
+                    select(ScheduledPost)
+                    .options(selectinload(ScheduledPost.account), selectinload(ScheduledPost.media_asset))
+                    .where(
+                        ScheduledPost.status == PostStatus.PUBLISHED.value,
+                        ScheduledPost.ig_media_id.is_not(None),
+                    )
+                    .order_by(ScheduledPost.updated_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not posts:
+            return []
+        post_ids = [post.id for post in posts]
+        roots = list(
+            (
+                await session.execute(
+                    select(IgComment)
+                    .options(
+                        selectinload(IgComment.replies),
+                        selectinload(IgComment.post),
+                        selectinload(IgComment.account),
+                    )
+                    .where(
+                        IgComment.post_id.in_(post_ids),
+                        IgComment.parent_ig_comment_id.is_(None),
+                    )
+                    .order_by(func.coalesce(IgComment.ig_created_at, IgComment.fetched_at).desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        nested_map = await _load_nested_comments(session, roots)
+        roots_by_post: dict[str, list[IgComment]] = {}
+        for root in roots:
+            if root.account is not None and is_own_author(root, root.account):
+                continue
+            if root.post_id:
+                roots_by_post.setdefault(root.post_id, []).append(root)
+
+        response: list[DevInstagramPostResponse] = []
+        for post in posts:
+            account = post.account
+            comments = [
+                _serialize_comment(root, nested_map.get(root.ig_comment_id, []))
+                for root in roots_by_post.get(post.id, [])
+            ]
+            response.append(
+                DevInstagramPostResponse(
+                    id=post.id,
+                    account_id=post.account_id,
+                    account_handle=account.handle if account else "",
+                    caption=post.caption,
+                    media_asset_id=post.media_asset_id,
+                    ig_media_id=post.ig_media_id or "",
+                    published_at=post.updated_at,
+                    auto_reply_mode=AutoReplyMode(post.auto_reply_mode),
+                    auto_reply_keywords=post.auto_reply_keywords,
+                    auto_reply_message=post.auto_reply_message,
+                    comments=comments,
+                )
+            )
+        return response
+
+    @app.post(
+        "/api/dev/instagram/posts/{post_id}/comments",
+        response_model=CommentResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["dev"],
+    )
+    async def add_dev_instagram_comment(
+        post_id: str,
+        payload: DevInstagramCommentCreate,
+        request: Request,
+        session: AsyncSession = Depends(get_session),
+    ) -> CommentResponse:
+        _require_dev_mode(request)
+        post = await session.get(ScheduledPost, post_id)
+        if (
+            post is None
+            or post.status != PostStatus.PUBLISHED.value
+            or not post.ig_media_id
+        ):
+            raise HTTPException(status_code=404, detail="Published dev post not found")
+        now = utcnow()
+        ig_comment_id = f"dev_ig_comment_{new_uuid().replace('-', '')[:16]}"
+        author_ig_user_id = f"dev_ext_{new_uuid().replace('-', '')[:12]}"
+        comment = IgComment(
+            id=new_uuid(),
+            account_id=post.account_id,
+            post_id=post.id,
+            ig_media_id=post.ig_media_id,
+            ig_comment_id=ig_comment_id,
+            parent_ig_comment_id=None,
+            author_username=payload.author_username,
+            author_ig_user_id=author_ig_user_id,
+            text=payload.text,
+            like_count=0,
+            ig_created_at=now,
+            fetched_at=now,
+            is_read=False,
+            source="dev_instagram",
+            raw_payload=json.dumps(
+                {
+                    "id": ig_comment_id,
+                    "text": payload.text,
+                    "username": payload.author_username,
+                    "from": {"id": author_ig_user_id, "username": payload.author_username},
+                    "timestamp": now.isoformat(),
+                    "dev": True,
+                }
+            ),
+        )
+        session.add(comment)
+        await session.commit()
+        refreshed = await _load_comment_response(session, comment.id)
+        if refreshed is None:
+            raise HTTPException(status_code=404, detail="Comment not found")
+        audit_logger.info(
+            "DEV_IG_COMMENT_ADDED post_id=%s comment_id=%s author=%s",
+            post_id,
+            ig_comment_id,
+            payload.author_username,
+        )
+        return refreshed
 
     return app
 

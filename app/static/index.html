@@ -125,7 +125,7 @@
       white-space: nowrap;
     }
 
-    .pill.mock { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+    .pill.dev { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
     .pill.live { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
 
     .dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; }
@@ -662,6 +662,135 @@
 
     .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
     @media (max-width: 560px) { .row-2 { grid-template-columns: 1fr; } }
+
+    .nav-badge {
+      background: var(--accent);
+      color: #fff;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 0.05rem 0.42rem;
+      min-width: 20px;
+      text-align: center;
+    }
+    .comments-toolbar {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 0.85rem;
+    }
+    .comments-toolbar input[type="text"],
+    .comments-toolbar select {
+      width: auto;
+      min-width: 150px;
+      padding: 0.34rem 0.55rem;
+      font-size: 0.8rem;
+    }
+    .comments-error-banner {
+      margin-bottom: 0.85rem;
+      padding: 0.65rem 0.8rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn);
+      font-size: 0.82rem;
+      white-space: pre-wrap;
+    }
+    .comment-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.85rem 0.95rem;
+      background: var(--surface-subtle);
+    }
+    .comment-card + .comment-card { margin-top: 0.75rem; }
+    .comment-card.unread { border-left: 3px solid var(--accent); }
+    .comment-post-ref {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      margin-bottom: 0.45rem;
+    }
+    .comment-post-thumb {
+      width: 34px;
+      height: 34px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .comment-head {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+      font-size: 0.8rem;
+      margin-bottom: 0.3rem;
+    }
+    .comment-author { font-weight: 700; color: var(--text); }
+    .comment-meta { color: var(--text-muted); }
+    .comment-text { margin: 0 0 0.5rem; font-size: 0.9rem; white-space: pre-wrap; word-break: break-word; }
+    .comment-thread {
+      margin: 0.35rem 0 0.55rem 0.65rem;
+      padding-left: 0.75rem;
+      border-left: 2px solid var(--border);
+      display: grid;
+      gap: 0.4rem;
+    }
+    .comment-thread-item { font-size: 0.84rem; white-space: pre-wrap; word-break: break-word; }
+    .account-reply {
+      margin: 0.45rem 0;
+      padding: 0.5rem 0.65rem;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.84rem;
+    }
+    .account-reply.FAILED { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger); }
+    .account-reply.PENDING { border-color: var(--info-border); background: var(--info-bg); color: var(--info); }
+    .comment-reply-box { margin-top: 0.55rem; display: grid; gap: 0.45rem; }
+    .comment-reply-box textarea { min-height: 68px; font-size: 0.85rem; }
+    .comment-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; margin-top: 0.45rem; }
+
+    .dev-ig-post {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface-subtle);
+      overflow: hidden;
+    }
+    .dev-ig-post + .dev-ig-post { margin-top: 1rem; }
+    .dev-ig-post-head {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      padding: 0.75rem 0.9rem;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .dev-ig-post-head .avatar { margin: 0; }
+    .dev-ig-image {
+      width: 100%;
+      max-height: 420px;
+      object-fit: contain;
+      background: #000;
+      display: block;
+    }
+    .dev-ig-body { padding: 0.9rem; display: grid; gap: 0.65rem; }
+    .dev-ig-caption { margin: 0; font-size: 0.9rem; white-space: pre-wrap; word-break: break-word; }
+    .dev-ig-comments { display: grid; gap: 0.6rem; }
+    .dev-ig-comment-form {
+      display: grid;
+      gap: 0.45rem;
+      border-top: 1px solid var(--border);
+      padding-top: 0.75rem;
+    }
+    .dev-ig-comment-form-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 0.5rem; }
+    @media (max-width: 560px) { .dev-ig-comment-form-row { grid-template-columns: 1fr; } }
+    .dev-ig-comment-form input[type="text"] { padding: 0.4rem 0.55rem; font-size: 0.82rem; }
+    .dev-ig-comment-form textarea { min-height: 44px; padding: 0.4rem 0.55rem; font-size: 0.82rem; }
   </style>
 </head>
 <body>
@@ -742,6 +871,14 @@
           </button>
           <button id="nav-admin-btn" class="side-link" type="button">
             <span>Admin</span>
+          </button>
+          <button id="nav-comments-btn" class="side-link" type="button">
+            <span>Comments</span>
+            <span id="nav-comments-badge" class="nav-badge" hidden>0</span>
+          </button>
+          <button id="nav-dev-ig-btn" class="side-link" type="button" hidden>
+            <span>Dev Instagram</span>
+            <span class="badge badge-PUBLISHED">Dev</span>
           </button>
         </nav>
         <hr class="side-divider">
@@ -825,6 +962,24 @@
                 <img id="preview-card-img" alt="Post preview" style="width:100%;max-height:180px;object-fit:cover;border-radius:6px;display:none;margin-bottom:0.4rem;">
                 <div id="preview-card-caption" style="font-size:0.78rem;white-space:pre-wrap;word-break:break-word;color:var(--text);"></div>
               </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="post-auto-reply-mode">Auto-Reply <span class="hint">Unanswered root comments only</span></label>
+            <select id="post-auto-reply-mode">
+              <option value="OFF">Off</option>
+              <option value="KEYWORDS">Keywords</option>
+              <option value="ALL">All comments</option>
+            </select>
+            <div id="post-auto-reply-keywords-field" hidden style="margin-top:0.6rem;">
+              <label class="field-label" for="post-auto-reply-keywords">Keywords <span class="hint">comma-separated, case-insensitive substring</span></label>
+              <input id="post-auto-reply-keywords" type="text" maxlength="1000" placeholder="price, link, shipping">
+            </div>
+            <div id="post-auto-reply-message-field" hidden style="margin-top:0.6rem;">
+              <label class="field-label" for="post-auto-reply-message">Auto-Reply Message <span class="hint">one static message per post</span></label>
+              <textarea id="post-auto-reply-message" maxlength="2200" rows="2" placeholder="Thanks for your comment!"></textarea>
+              <div class="hint" style="margin-top:0.25rem;">Each unanswered comment gets at most one account reply. Manual replies mark a comment answered and stop auto-replies.</div>
             </div>
           </div>
 
@@ -915,6 +1070,54 @@
         </div>
       </section>
         </div>
+
+        <div id="page-comments" hidden style="display:grid;gap:1.25rem;">
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Comments</h2>
+                <p class="card-desc">Read and reply to comments on PostCue-published posts. Only root-level comments can be replied to.</p>
+              </div>
+              <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
+                <span id="comments-summary" class="hint"></span>
+                <button id="comments-sync-btn" class="btn btn-sm btn-primary" type="button">Sync comments</button>
+              </div>
+            </div>
+            <div id="comments-error-banner" class="comments-error-banner" hidden></div>
+            <div class="comments-toolbar">
+              <div class="filters" id="comment-filters">
+                <button type="button" class="filter-btn" data-comment-filter="all">All</button>
+                <button type="button" class="filter-btn active" data-comment-filter="unanswered">Unanswered</button>
+                <button type="button" class="filter-btn" data-comment-filter="unread">Unread</button>
+              </div>
+              <select id="comment-account-filter" aria-label="Filter comments by account">
+                <option value="">All accounts</option>
+              </select>
+              <input id="comment-search" type="text" placeholder="Search comments…">
+            </div>
+            <div id="comments-list">
+              <div class="empty-state">No comments yet. Published posts will be checked for comments automatically.</div>
+            </div>
+          </section>
+        </div>
+
+        <div id="page-dev-ig" hidden style="display:grid;gap:1.25rem;">
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Dev Instagram</h2>
+                <p class="card-desc">A local simulation of Instagram for Developer Mode. Published PostCue posts appear here with their comments; add fake comments and reply as the connected account.</p>
+              </div>
+              <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
+                <button id="dev-ig-sync-btn" class="btn btn-sm" type="button">Sync comments</button>
+                <button id="dev-ig-refresh-btn" class="btn btn-sm" type="button">Refresh</button>
+              </div>
+            </div>
+            <div id="dev-ig-list">
+              <div class="empty-state">No published dev posts yet. Publish a post from PostCue to see it here.</div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   </main>
@@ -975,7 +1178,7 @@
         </details>
 
         <details class="sub-details">
-          <summary><span>Add Mock Account (Testing)</span><span class="hint">+</span></summary>
+          <summary><span>Add Dev Account (Testing)</span><span class="hint">+</span></summary>
           <form id="account-form">
             <div class="field">
               <label class="field-label" for="account-handle">Handle</label>
@@ -989,7 +1192,7 @@
               <label class="field-label" for="account-local-password">Local Password <span class="hint">not your IG password</span></label>
               <input id="account-local-password" type="password" minlength="4" placeholder="Optional local password" autocomplete="new-password">
             </div>
-            <button class="btn btn-sm btn-block" type="submit">Add Mock Account</button>
+            <button class="btn btn-sm btn-block" type="submit">Add Dev Account</button>
           </form>
         </details>
       </details>
@@ -1011,12 +1214,13 @@
   <div id="edit-post-modal" class="modal-backdrop" hidden>
     <div class="modal">
       <div class="card-header">
-        <h2 class="card-title">Edit post</h2>
+        <h2 class="card-title" id="edit-post-title">Edit post</h2>
         <button id="close-edit-modal" class="btn btn-sm" type="button">Close</button>
       </div>
       <form id="edit-post-form">
         <input id="edit-post-id" type="hidden">
         <input id="edit-post-account-id" type="hidden">
+        <p id="edit-post-published-hint" class="hint" hidden style="margin:0 0 0.75rem;">This post is published. Caption and schedule are locked, but you can change auto-reply settings.</p>
         <div class="field">
           <label class="field-label" for="edit-post-caption">Caption</label>
           <textarea id="edit-post-caption" maxlength="2200" rows="4"></textarea>
@@ -1024,6 +1228,22 @@
         <div class="field">
           <label class="field-label" for="edit-post-time">Scheduled Time <span class="hint">Local time</span></label>
           <input id="edit-post-time" type="datetime-local">
+        </div>
+        <div class="field">
+          <label class="field-label" for="edit-auto-reply-mode">Auto-Reply <span class="hint">Unanswered root comments only</span></label>
+          <select id="edit-auto-reply-mode">
+            <option value="OFF">Off</option>
+            <option value="KEYWORDS">Keywords</option>
+            <option value="ALL">All comments</option>
+          </select>
+          <div id="edit-auto-reply-keywords-field" hidden style="margin-top:0.6rem;">
+            <label class="field-label" for="edit-auto-reply-keywords">Keywords <span class="hint">comma-separated, case-insensitive substring</span></label>
+            <input id="edit-auto-reply-keywords" type="text" maxlength="1000" placeholder="price, link, shipping">
+          </div>
+          <div id="edit-auto-reply-message-field" hidden style="margin-top:0.6rem;">
+            <label class="field-label" for="edit-auto-reply-message">Auto-Reply Message <span class="hint">one static message per post</span></label>
+            <textarea id="edit-auto-reply-message" maxlength="2200" rows="2" placeholder="Thanks for your comment!"></textarea>
+          </div>
         </div>
         <button class="btn btn-primary btn-block" type="submit">Save Changes</button>
       </form>
@@ -1064,9 +1284,9 @@
       </div>
       <form id="settings-form">
         <div class="field">
-          <label class="switch-row" for="setting-mock-publish">
-            <span>Mock Mode (test locally without Instagram)</span>
-            <input id="setting-mock-publish" type="checkbox">
+          <label class="switch-row" for="setting-dev-mode">
+            <span>Developer Mode (test locally without Instagram)</span>
+            <input id="setting-dev-mode" type="checkbox">
           </label>
         </div>
         <div class="field">
@@ -1126,11 +1346,57 @@
     const captionEl = document.getElementById("post-caption");
     const captionCount = document.getElementById("caption-count");
     const browserLoginBtn = document.getElementById("browser-login-btn");
+    const pageCommentsEl = document.getElementById("page-comments");
+    const navCommentsBtn = document.getElementById("nav-comments-btn");
+    const navCommentsBadge = document.getElementById("nav-comments-badge");
+    const commentsListEl = document.getElementById("comments-list");
+    const commentsSummaryEl = document.getElementById("comments-summary");
+    const commentsErrorBanner = document.getElementById("comments-error-banner");
+    const commentSyncBtn = document.getElementById("comments-sync-btn");
+    const commentAccountFilter = document.getElementById("comment-account-filter");
+    const commentSearchEl = document.getElementById("comment-search");
+    const postAutoReplyMode = document.getElementById("post-auto-reply-mode");
+    const postAutoReplyKeywordsField = document.getElementById("post-auto-reply-keywords-field");
+    const postAutoReplyMessageField = document.getElementById("post-auto-reply-message-field");
+    const editAutoReplyMode = document.getElementById("edit-auto-reply-mode");
+    const editAutoReplyKeywordsField = document.getElementById("edit-auto-reply-keywords-field");
+    const editAutoReplyMessageField = document.getElementById("edit-auto-reply-message-field");
+    const pageDevIgEl = document.getElementById("page-dev-ig");
+    const navDevIgBtn = document.getElementById("nav-dev-ig-btn");
+    const devIgListEl = document.getElementById("dev-ig-list");
+    const devIgSyncBtn = document.getElementById("dev-ig-sync-btn");
+    const devIgRefreshBtn = document.getElementById("dev-ig-refresh-btn");
 
     let activeFilter = "";
     let latestPosts = [];
     let latestAccounts = [];
     let messageTimer = null;
+    let activeCommentFilter = "unanswered";
+    let latestComments = [];
+    let latestCommentCounts = { total: 0, unanswered: 0, unread: 0 };
+    let lastCommentSyncErrors = [];
+    let commentsRenderKey = "";
+    let commentSearchTimer = null;
+    let editPostPublished = false;
+    let isDevMode = false;
+    let latestDevIgPosts = [];
+    let devIgRenderKey = "";
+    const commentDrafts = {};
+    const devIgReplyDrafts = {};
+    const devIgCommentDrafts = {};
+
+    function setAutoReplyVisibility(modeEl, keywordsField, messageField) {
+      const mode = modeEl.value || "OFF";
+      keywordsField.hidden = mode !== "KEYWORDS";
+      messageField.hidden = mode === "OFF";
+    }
+
+    postAutoReplyMode.addEventListener("change", () => {
+      setAutoReplyVisibility(postAutoReplyMode, postAutoReplyKeywordsField, postAutoReplyMessageField);
+    });
+    editAutoReplyMode.addEventListener("change", () => {
+      setAutoReplyVisibility(editAutoReplyMode, editAutoReplyKeywordsField, editAutoReplyMessageField);
+    });
 
     const AUTH_CACHE_KEY = "postcue_acct_auth_v1";
     const AUTH_TTL_MS = 5 * 60 * 1000; // 5 minutes, sessionStorage only
@@ -1373,8 +1639,11 @@
         const res = await fetch("/api/health");
         if (!res.ok) throw new Error();
         const data = await res.json();
-        modePill.className = "pill " + (data.mock_publish ? "mock" : "live");
-        modePill.innerHTML = `<span class="dot pulse"></span>${data.mock_publish ? "Mock Mode" : "Live"}`;
+        isDevMode = Boolean(data.dev_mode);
+        modePill.className = "pill " + (isDevMode ? "dev" : "live");
+        modePill.innerHTML = `<span class="dot pulse"></span>${isDevMode ? "Developer Mode" : "Live"}`;
+        navDevIgBtn.hidden = !isDevMode;
+        if (!isDevMode && !pageDevIgEl.hidden) setActivePage("schedule");
       } catch {
         modePill.className = "pill";
         modePill.textContent = "Offline";
@@ -1387,7 +1656,7 @@
       if (!res.ok) return;
       if (!force && !settingsModal.hidden) return;
       const cfg = await res.json();
-      document.getElementById("setting-mock-publish").checked = Boolean(cfg.mock_publish);
+      document.getElementById("setting-dev-mode").checked = Boolean(cfg.dev_mode);
       document.getElementById("setting-meta-app-id").value = cfg.meta_app_id || "";
       document.getElementById("setting-public-base-url").value = cfg.public_base_url || "";
       document.getElementById("setting-redirect-uri").value = cfg.meta_oauth_redirect_uri || "";
@@ -1414,6 +1683,13 @@
     function renderAccounts(accounts) {
       latestAccounts = accounts;
       updateLockAllButton();
+      syncSelectOptions(
+        commentAccountFilter,
+        [
+          { value: "", label: "All accounts" },
+          ...accounts.map((a) => ({ value: a.id, label: a.handle })),
+        ],
+      );
       if (accounts.length === 0) {
         lockScreenView.hidden = true;
         onboardingView.hidden = false;
@@ -1710,10 +1986,21 @@
     }
 
     function openEditPost(post) {
+      editPostPublished = post.status === "PUBLISHED";
+      document.getElementById("edit-post-title").textContent = editPostPublished ? "Auto-reply settings" : "Edit post";
+      document.getElementById("edit-post-published-hint").hidden = !editPostPublished;
       document.getElementById("edit-post-id").value = post.id;
       document.getElementById("edit-post-account-id").value = post.account_id;
-      document.getElementById("edit-post-caption").value = post.caption || "";
-      document.getElementById("edit-post-time").value = post.scheduled_at ? toLocalInputValue(new Date(post.scheduled_at)) : "";
+      const captionInput = document.getElementById("edit-post-caption");
+      const timeInput = document.getElementById("edit-post-time");
+      captionInput.value = post.caption || "";
+      timeInput.value = post.scheduled_at ? toLocalInputValue(new Date(post.scheduled_at)) : "";
+      captionInput.disabled = editPostPublished;
+      timeInput.disabled = editPostPublished;
+      editAutoReplyMode.value = post.auto_reply_mode || "OFF";
+      document.getElementById("edit-auto-reply-keywords").value = post.auto_reply_keywords || "";
+      document.getElementById("edit-auto-reply-message").value = post.auto_reply_message || "";
+      setAutoReplyVisibility(editAutoReplyMode, editAutoReplyKeywordsField, editAutoReplyMessageField);
       editPostModal.hidden = false;
     }
 
@@ -1721,12 +2008,20 @@
       e.preventDefault();
       const postId = document.getElementById("edit-post-id").value;
       const accountId = document.getElementById("edit-post-account-id").value;
-      const caption = document.getElementById("edit-post-caption").value;
-      const scheduledAt = document.getElementById("edit-post-time").value;
-      const payload = { caption, user_timezone: detectedTimezone };
-      if (scheduledAt) payload.scheduled_at = scheduledAt;
+      const payload = {
+        auto_reply_mode: editAutoReplyMode.value,
+        auto_reply_keywords: document.getElementById("edit-auto-reply-keywords").value.trim(),
+        auto_reply_message: document.getElementById("edit-auto-reply-message").value.trim(),
+      };
+      if (!editPostPublished) {
+        payload.caption = document.getElementById("edit-post-caption").value;
+        payload.user_timezone = detectedTimezone;
+        const scheduledAt = document.getElementById("edit-post-time").value;
+        if (scheduledAt) payload.scheduled_at = scheduledAt;
+      }
       await postAction(`/api/posts/${encodeURIComponent(postId)}`, "PATCH", accountId, "Post updated.", payload);
       editPostModal.hidden = true;
+      fetchComments();
     });
 
     function updateKpis() {
@@ -1749,24 +2044,41 @@
     const navScheduleBtn = document.getElementById("nav-schedule-btn");
     const navAdminBtn = document.getElementById("nav-admin-btn");
 
+    function pageFromHash() {
+      const hash = window.location.hash;
+      if (hash === "#admin") return "admin";
+      if (hash === "#comments") return "comments";
+      if (hash === "#dev-ig") return "dev-ig";
+      return "schedule";
+    }
+
     function setActivePage(page) {
       const isAdmin = page === "admin";
-      pageScheduleEl.hidden = isAdmin;
+      const isComments = page === "comments";
+      const isDevIg = page === "dev-ig";
+      const isSchedule = !isAdmin && !isComments && !isDevIg;
+      pageScheduleEl.hidden = !isSchedule;
       pageAdminEl.hidden = !isAdmin;
-      navScheduleBtn.classList.toggle("active", !isAdmin);
+      pageCommentsEl.hidden = !isComments;
+      pageDevIgEl.hidden = !isDevIg;
+      navScheduleBtn.classList.toggle("active", isSchedule);
       navAdminBtn.classList.toggle("active", isAdmin);
+      navCommentsBtn.classList.toggle("active", isComments);
+      navDevIgBtn.classList.toggle("active", isDevIg);
       if (window.location.hash !== `#${page}`) {
         history.replaceState(null, "", `#${page}`);
       }
       if (isAdmin && !postsCalendarWrap.hidden) renderCalendar();
+      if (isComments) fetchComments();
+      if (isDevIg) fetchDevInstagram();
     }
 
     navScheduleBtn.addEventListener("click", () => setActivePage("schedule"));
     navAdminBtn.addEventListener("click", () => setActivePage("admin"));
-    window.addEventListener("hashchange", () => {
-      setActivePage(window.location.hash === "#admin" ? "admin" : "schedule");
-    });
-    setActivePage(window.location.hash === "#admin" ? "admin" : "schedule");
+    navCommentsBtn.addEventListener("click", () => setActivePage("comments"));
+    navDevIgBtn.addEventListener("click", () => setActivePage("dev-ig"));
+    window.addEventListener("hashchange", () => setActivePage(pageFromHash()));
+    setActivePage(pageFromHash());
 
     function appendPostActions(group, post) {
       if (post.status === "DRAFT" || post.status === "SCHEDULED") {
@@ -1783,6 +2095,14 @@
         pubNowBtn.textContent = "Publish Now";
         pubNowBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/publish-now`, "POST", post.account_id, "Post publish triggered."));
         group.appendChild(pubNowBtn);
+      }
+      if (post.status === "PUBLISHED") {
+        const autoBtn = document.createElement("button");
+        autoBtn.type = "button";
+        autoBtn.className = "btn btn-sm";
+        autoBtn.textContent = "Auto-Reply";
+        autoBtn.addEventListener("click", () => openEditPost(post));
+        group.appendChild(autoBtn);
       }
       if (post.status === "FAILED_RETRYABLE" || post.status === "FAILED_TERMINAL") {
         const retryBtn = document.createElement("button");
@@ -2069,9 +2389,614 @@
       renderPosts();
     });
 
+    function updateCommentBadge() {
+      const unanswered = Number(latestCommentCounts.unanswered || 0);
+      navCommentsBadge.textContent = unanswered > 99 ? "99+" : String(unanswered);
+      navCommentsBadge.hidden = unanswered === 0;
+    }
+
+    function renderCommentErrorBanner() {
+      const lines = [];
+      for (const acc of latestAccounts) {
+        if (acc.comments_last_error) {
+          lines.push(`${acc.handle}: ${acc.comments_last_error}`);
+        }
+      }
+      for (const err of lastCommentSyncErrors) {
+        const label = err.handle || err.account_id || "Account";
+        const line = `${label}: ${err.error}`;
+        if (!lines.some((existing) => existing.endsWith(err.error) && existing.startsWith(label))) {
+          lines.push(line);
+        }
+      }
+      if (lines.length) {
+        commentsErrorBanner.textContent = `${lines.join("\n")}\nExisting connected Professional API accounts must reconnect to grant instagram_business_manage_comments.`;
+        commentsErrorBanner.hidden = false;
+      } else {
+        commentsErrorBanner.textContent = "";
+        commentsErrorBanner.hidden = true;
+      }
+    }
+
+    function buildCommentsQuery() {
+      const params = new URLSearchParams();
+      params.set("filter", activeCommentFilter);
+      if (commentAccountFilter.value) params.set("account_id", commentAccountFilter.value);
+      const query = commentSearchEl.value.trim();
+      if (query) params.set("search", query);
+      return params.toString();
+    }
+
+    function commentReplyLabel(trigger) {
+      if (trigger === "AUTO_KEYWORD") return "Auto-reply (keyword)";
+      if (trigger === "AUTO_ALL") return "Auto-reply (all)";
+      if (trigger === "SYNCED") return "Synced account reply";
+      return "Manual reply";
+    }
+
+    async function sendCommentReply(comment, textarea, button) {
+      const text = textarea.value.trim();
+      if (!text) return showMessage("Type a reply first.", true);
+      const auth = resolvePasswordHeaders(comment.account_id);
+      if (auth === null) return;
+      button.disabled = true;
+      button.textContent = "Sending…";
+      try {
+        const res = await fetch(`/api/comments/${encodeURIComponent(comment.id)}/reply`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...auth.headers },
+          body: JSON.stringify({ text }),
+        });
+        handleAuthResult(comment.account_id, auth, res.status);
+        if (!res.ok) throw new Error(await extractError(res));
+        delete commentDrafts[comment.id];
+        showMessage("Reply sent.");
+        await fetchComments();
+      } catch (err) {
+        showMessage(`Reply failed: ${err.message}`, true);
+        await fetchComments();
+      } finally {
+        button.disabled = false;
+        button.textContent = "Send reply";
+      }
+    }
+
+    async function toggleCommentRead(comment) {
+      const auth = resolvePasswordHeaders(comment.account_id);
+      if (auth === null) return;
+      try {
+        const res = await fetch(`/api/comments/${encodeURIComponent(comment.id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", ...auth.headers },
+          body: JSON.stringify({ is_read: !comment.is_read }),
+        });
+        handleAuthResult(comment.account_id, auth, res.status);
+        if (!res.ok) throw new Error(await extractError(res));
+        await fetchComments();
+      } catch (err) {
+        showMessage(`Update failed: ${err.message}`, true);
+      }
+    }
+
+    async function syncComments(triggerBtn = commentSyncBtn) {
+      const btn = triggerBtn && triggerBtn.tagName === "BUTTON" ? triggerBtn : commentSyncBtn;
+      const protectedAccounts = latestAccounts.filter((a) => a.has_local_password);
+      const authHeaders = {};
+      let authRef = null;
+      if (protectedAccounts.length === 1) {
+        authRef = resolvePasswordHeaders(protectedAccounts[0].id);
+        if (authRef === null) return;
+        Object.assign(authHeaders, authRef.headers);
+      }
+      btn.disabled = true;
+      const originalLabel = btn.textContent;
+      btn.textContent = "Syncing…";
+      try {
+        const res = await fetch("/api/comments/sync", { method: "POST", headers: authHeaders });
+        if (authRef) handleAuthResult(protectedAccounts[0].id, authRef, res.status);
+        if (!res.ok) throw new Error(await extractError(res));
+        const data = await res.json();
+        lastCommentSyncErrors = Array.isArray(data.errors) ? data.errors : [];
+        const hasErrors = lastCommentSyncErrors.length > 0;
+        showMessage(
+          `Synced ${data.synced_posts} post${data.synced_posts === 1 ? "" : "s"}: ${data.new_comments} new comment${data.new_comments === 1 ? "" : "s"}, ${data.auto_replies_sent} auto-repl${data.auto_replies_sent === 1 ? "y" : "ies"} sent.`,
+          hasErrors ? "warn" : false,
+        );
+        const refreshTasks = [fetchComments(), fetchAccounts()];
+        if (isDevMode) refreshTasks.push(fetchDevInstagram());
+        await Promise.all(refreshTasks);
+      } catch (err) {
+        showMessage(`Sync failed: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalLabel;
+      }
+    }
+
+    function renderComments(force = false) {
+      renderCommentErrorBanner();
+      const activeEl = document.activeElement;
+      if (!force && activeEl && commentsListEl.contains(activeEl) && ["TEXTAREA", "INPUT"].includes(activeEl.tagName)) {
+        return;
+      }
+      const key = JSON.stringify([latestComments, latestCommentCounts, activeCommentFilter, commentAccountFilter.value]);
+      if (!force && key === commentsRenderKey) return;
+      commentsRenderKey = key;
+      commentsSummaryEl.textContent = `${latestComments.length} shown · ${latestCommentCounts.unanswered || 0} unanswered`;
+      commentsListEl.innerHTML = "";
+
+      if (!latestComments.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = activeCommentFilter === "unanswered"
+          ? "No unanswered comments. Switch to All or Unread to view other comments."
+          : "No comments match these filters.";
+        commentsListEl.appendChild(empty);
+        return;
+      }
+
+      for (const comment of latestComments) {
+        const card = document.createElement("div");
+        card.className = "comment-card" + (comment.is_read ? "" : " unread");
+        card.dataset.commentId = comment.id;
+
+        const postRef = document.createElement("div");
+        postRef.className = "comment-post-ref";
+        if (comment.post_media_asset_id) {
+          const thumb = document.createElement("img");
+          thumb.className = "comment-post-thumb";
+          thumb.alt = "";
+          thumb.src = `/api/media/${encodeURIComponent(comment.post_media_asset_id)}/file`;
+          postRef.appendChild(thumb);
+        }
+        const postLabel = document.createElement("span");
+        const caption = comment.post_caption || "(no caption)";
+        const shortCaption = caption.length > 80 ? `${caption.slice(0, 80)}…` : caption;
+        postLabel.textContent = `@${comment.account_handle} · ${shortCaption}`;
+        postRef.appendChild(postLabel);
+        card.appendChild(postRef);
+
+        const head = document.createElement("div");
+        head.className = "comment-head";
+        const author = document.createElement("span");
+        author.className = "comment-author";
+        author.textContent = `@${comment.author_username}`;
+        head.appendChild(author);
+        const time = document.createElement("span");
+        time.className = "comment-meta";
+        time.textContent = formatTime(comment.ig_created_at || comment.fetched_at);
+        head.appendChild(time);
+        const stateBadge = document.createElement("span");
+        stateBadge.className = "badge " + (comment.is_answered ? "badge-PUBLISHED" : "badge-SCHEDULED");
+        stateBadge.textContent = comment.is_answered ? "Answered" : "Unanswered";
+        head.appendChild(stateBadge);
+        if (!comment.is_read) {
+          const unreadBadge = document.createElement("span");
+          unreadBadge.className = "badge badge-PROCESSING_CONTAINER";
+          unreadBadge.textContent = "Unread";
+          head.appendChild(unreadBadge);
+        }
+        card.appendChild(head);
+
+        const text = document.createElement("p");
+        text.className = "comment-text";
+        text.textContent = comment.text || "";
+        card.appendChild(text);
+
+        if (comment.thread_replies && comment.thread_replies.length) {
+          const thread = document.createElement("div");
+          thread.className = "comment-thread";
+          for (const item of comment.thread_replies) {
+            const row = document.createElement("div");
+            row.className = "comment-thread-item";
+            const who = document.createElement("strong");
+            who.textContent = `@${item.author_username}: `;
+            row.appendChild(who);
+            const body = document.createElement("span");
+            body.textContent = item.text || "";
+            row.appendChild(body);
+            thread.appendChild(row);
+          }
+          const note = document.createElement("div");
+          note.className = "hint";
+          note.textContent = "Replies to replies cannot be answered from PostCue.";
+          thread.appendChild(note);
+          card.appendChild(thread);
+        }
+
+        if (comment.account_reply) {
+          const replyBox = document.createElement("div");
+          replyBox.className = `account-reply ${comment.account_reply.status}`;
+          const replyHead = document.createElement("strong");
+          replyHead.textContent = `${commentReplyLabel(comment.account_reply.trigger)} · ${comment.account_reply.status}`;
+          replyBox.appendChild(replyHead);
+          const replyText = document.createElement("div");
+          replyText.textContent = comment.account_reply.text || "";
+          replyBox.appendChild(replyText);
+          if (comment.account_reply.error_message) {
+            const err = document.createElement("div");
+            err.className = "error-text";
+            err.textContent = comment.account_reply.error_message;
+            replyBox.appendChild(err);
+          }
+          card.appendChild(replyBox);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "comment-actions";
+        const readBtn = document.createElement("button");
+        readBtn.type = "button";
+        readBtn.className = "btn btn-sm";
+        readBtn.textContent = comment.is_read ? "Mark unread" : "Mark read";
+        readBtn.addEventListener("click", () => toggleCommentRead(comment));
+        actions.appendChild(readBtn);
+        card.appendChild(actions);
+
+        if (!comment.is_answered && !comment.is_own_comment) {
+          const replyBox = document.createElement("div");
+          replyBox.className = "comment-reply-box";
+          const textarea = document.createElement("textarea");
+          textarea.maxLength = 2200;
+          textarea.placeholder = "Write a public reply…";
+          textarea.value = commentDrafts[comment.id] || "";
+          textarea.addEventListener("input", () => {
+            commentDrafts[comment.id] = textarea.value;
+          });
+          replyBox.appendChild(textarea);
+          const sendBtn = document.createElement("button");
+          sendBtn.type = "button";
+          sendBtn.className = "btn btn-sm btn-primary";
+          sendBtn.textContent = "Send reply";
+          sendBtn.addEventListener("click", () => sendCommentReply(comment, textarea, sendBtn));
+          replyBox.appendChild(sendBtn);
+          card.appendChild(replyBox);
+        }
+
+        commentsListEl.appendChild(card);
+      }
+    }
+
+    commentsListEl.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (!commentsListEl.contains(document.activeElement)) renderComments(true);
+      }, 0);
+    });
+
+    async function fetchComments() {
+      try {
+        const query = buildCommentsQuery();
+        const [listRes, countRes] = await Promise.all([
+          fetch(`/api/comments?${query}`),
+          fetch("/api/comments/counts"),
+        ]);
+        if (listRes.ok) {
+          latestComments = await listRes.json();
+          renderComments();
+        }
+        if (countRes.ok) {
+          latestCommentCounts = await countRes.json();
+          updateCommentBadge();
+          renderComments();
+        }
+      } catch {
+        // Comments are non-critical for the rest of the workspace.
+      }
+    }
+
+    document.getElementById("comment-filters").addEventListener("click", (e) => {
+      const btn = e.target.closest(".filter-btn");
+      if (!btn) return;
+      document.querySelectorAll("#comment-filters .filter-btn").forEach((el) => el.classList.remove("active"));
+      btn.classList.add("active");
+      activeCommentFilter = btn.dataset.commentFilter || "unanswered";
+      fetchComments();
+    });
+    commentAccountFilter.addEventListener("change", fetchComments);
+    commentSearchEl.addEventListener("input", () => {
+      if (commentSearchTimer) clearTimeout(commentSearchTimer);
+      commentSearchTimer = setTimeout(fetchComments, 250);
+    });
+    commentSyncBtn.addEventListener("click", () => syncComments(commentSyncBtn));
+    devIgSyncBtn.addEventListener("click", () => syncComments(devIgSyncBtn));
+    devIgRefreshBtn.addEventListener("click", () => {
+      fetchDevInstagram();
+      fetchComments();
+    });
+
+    async function replyFromDevInstagram(comment, textarea, button, post) {
+      const text = textarea.value.trim();
+      if (!text) return showMessage("Type a reply first.", true);
+      const auth = resolvePasswordHeaders(comment.account_id);
+      if (auth === null) return;
+      button.disabled = true;
+      button.textContent = "Sending…";
+      try {
+        const res = await fetch(`/api/comments/${encodeURIComponent(comment.id)}/reply`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...auth.headers },
+          body: JSON.stringify({ text }),
+        });
+        handleAuthResult(comment.account_id, auth, res.status);
+        if (!res.ok) throw new Error(await extractError(res));
+        delete devIgReplyDrafts[comment.id];
+        showMessage(`Replied as @${post.account_handle.replace(/^@+/, "")}.`);
+        await Promise.all([fetchDevInstagram(), fetchComments()]);
+      } catch (err) {
+        showMessage(`Reply failed: ${err.message}`, true);
+        await fetchDevInstagram();
+      } finally {
+        button.disabled = false;
+        button.textContent = `Reply as @${post.account_handle.replace(/^@+/, "")}`;
+      }
+    }
+
+    async function addDevInstagramComment(post, usernameInput, textarea, button) {
+      const text = textarea.value.trim();
+      if (!text) return showMessage("Type a dev comment first.", true);
+      const author = usernameInput.value.trim() || "dev_visitor";
+      button.disabled = true;
+      button.textContent = "Posting…";
+      try {
+        const res = await fetch(`/api/dev/instagram/posts/${encodeURIComponent(post.id)}/comments`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ author_username: author, text }),
+        });
+        if (!res.ok) throw new Error(await extractError(res));
+        delete devIgCommentDrafts[post.id];
+        showMessage(`@${author.replace(/^@+/, "")} commented on the dev post.`);
+        await Promise.all([fetchDevInstagram(), fetchComments()]);
+      } catch (err) {
+        showMessage(`Add comment failed: ${err.message}`, true);
+      } finally {
+        button.disabled = false;
+        button.textContent = "Add dev comment";
+      }
+    }
+
+    function renderDevInstagram(force = false) {
+      const activeEl = document.activeElement;
+      if (!force && activeEl && devIgListEl.contains(activeEl) && ["TEXTAREA", "INPUT"].includes(activeEl.tagName)) {
+        return;
+      }
+      const key = JSON.stringify(latestDevIgPosts);
+      if (!force && key === devIgRenderKey) return;
+      devIgRenderKey = key;
+      devIgListEl.innerHTML = "";
+
+      if (!latestDevIgPosts.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "No published dev posts yet. Publish a post from PostCue to see it here.";
+        devIgListEl.appendChild(empty);
+        return;
+      }
+
+      for (const post of latestDevIgPosts) {
+        const card = document.createElement("div");
+        card.className = "dev-ig-post";
+        card.dataset.postId = post.id;
+
+        const head = document.createElement("div");
+        head.className = "dev-ig-post-head";
+        const av = document.createElement("span");
+        av.className = "avatar";
+        av.style.margin = "0";
+        av.textContent = initials(post.account_handle);
+        head.appendChild(av);
+        const handle = document.createElement("strong");
+        handle.textContent = post.account_handle;
+        head.appendChild(handle);
+        const published = document.createElement("span");
+        published.className = "comment-meta";
+        published.textContent = formatTime(post.published_at);
+        head.appendChild(published);
+        const autoBadge = document.createElement("span");
+        autoBadge.className = "badge " + (post.auto_reply_mode === "OFF" ? "badge-CANCELLED" : "badge-PUBLISHED");
+        autoBadge.style.marginLeft = "auto";
+        autoBadge.textContent = post.auto_reply_mode === "OFF" ? "Auto-reply: Off" : `Auto-reply: ${post.auto_reply_mode}`;
+        head.appendChild(autoBadge);
+        card.appendChild(head);
+
+        const img = document.createElement("img");
+        img.className = "dev-ig-image";
+        img.alt = "Dev Instagram post";
+        img.src = `/api/media/${encodeURIComponent(post.media_asset_id)}/file`;
+        card.appendChild(img);
+
+        const body = document.createElement("div");
+        body.className = "dev-ig-body";
+
+        const caption = document.createElement("p");
+        caption.className = "dev-ig-caption";
+        const captionStrong = document.createElement("strong");
+        captionStrong.textContent = `${post.account_handle} `;
+        caption.appendChild(captionStrong);
+        caption.appendChild(document.createTextNode(post.caption || "(No caption)"));
+        body.appendChild(caption);
+
+        if (post.auto_reply_mode !== "OFF") {
+          const config = document.createElement("div");
+          config.className = "hint";
+          if (post.auto_reply_mode === "KEYWORDS") {
+            config.textContent = `Auto-reply keywords: ${post.auto_reply_keywords || "(none)"} · Message: ${post.auto_reply_message || "(none)"}`;
+          } else {
+            config.textContent = `Auto-reply message: ${post.auto_reply_message || "(none)"}`;
+          }
+          body.appendChild(config);
+        }
+
+        const commentsHeader = document.createElement("div");
+        commentsHeader.className = "hint";
+        commentsHeader.textContent = `${post.comments.length} comment${post.comments.length === 1 ? "" : "s"}`;
+        body.appendChild(commentsHeader);
+
+        const commentsWrap = document.createElement("div");
+        commentsWrap.className = "dev-ig-comments";
+        if (!post.comments.length) {
+          const none = document.createElement("div");
+          none.className = "empty-state";
+          none.style.padding = "0.5rem";
+          none.textContent = "No comments yet. Add a dev comment below or click Sync comments.";
+          commentsWrap.appendChild(none);
+        }
+
+        for (const comment of post.comments) {
+          const item = document.createElement("div");
+          item.className = "comment-card" + (comment.is_read ? "" : " unread");
+          item.dataset.commentId = comment.id;
+
+          const cHead = document.createElement("div");
+          cHead.className = "comment-head";
+          const cAuthor = document.createElement("span");
+          cAuthor.className = "comment-author";
+          cAuthor.textContent = `@${comment.author_username}`;
+          cHead.appendChild(cAuthor);
+          const cTime = document.createElement("span");
+          cTime.className = "comment-meta";
+          cTime.textContent = formatTime(comment.ig_created_at || comment.fetched_at);
+          cHead.appendChild(cTime);
+          const stateBadge = document.createElement("span");
+          stateBadge.className = "badge " + (comment.is_answered ? "badge-PUBLISHED" : "badge-SCHEDULED");
+          stateBadge.textContent = comment.is_answered ? "Answered" : "Unanswered";
+          cHead.appendChild(stateBadge);
+          item.appendChild(cHead);
+
+          const text = document.createElement("p");
+          text.className = "comment-text";
+          text.textContent = comment.text || "";
+          item.appendChild(text);
+
+          if (comment.thread_replies && comment.thread_replies.length) {
+            const thread = document.createElement("div");
+            thread.className = "comment-thread";
+            for (const reply of comment.thread_replies) {
+              const row = document.createElement("div");
+              row.className = "comment-thread-item";
+              const who = document.createElement("strong");
+              who.textContent = `@${reply.author_username}: `;
+              row.appendChild(who);
+              const replyBody = document.createElement("span");
+              replyBody.textContent = reply.text || "";
+              row.appendChild(replyBody);
+              thread.appendChild(row);
+            }
+            item.appendChild(thread);
+          }
+
+          if (comment.account_reply) {
+            const replyBox = document.createElement("div");
+            replyBox.className = `account-reply ${comment.account_reply.status}`;
+            const replyHead = document.createElement("strong");
+            replyHead.textContent = `${post.account_handle} · ${commentReplyLabel(comment.account_reply.trigger)} · ${comment.account_reply.status}`;
+            replyBox.appendChild(replyHead);
+            const replyText = document.createElement("div");
+            replyText.textContent = comment.account_reply.text || "";
+            replyBox.appendChild(replyText);
+            if (comment.account_reply.error_message) {
+              const err = document.createElement("div");
+              err.className = "error-text";
+              err.textContent = comment.account_reply.error_message;
+              replyBox.appendChild(err);
+            }
+            item.appendChild(replyBox);
+          }
+
+          if (!comment.is_answered && !comment.is_own_comment) {
+            const replyBox = document.createElement("div");
+            replyBox.className = "comment-reply-box";
+            const textarea = document.createElement("textarea");
+            textarea.maxLength = 2200;
+            textarea.placeholder = `Reply as ${post.account_handle}…`;
+            textarea.value = devIgReplyDrafts[comment.id] || "";
+            textarea.addEventListener("input", () => {
+              devIgReplyDrafts[comment.id] = textarea.value;
+            });
+            replyBox.appendChild(textarea);
+            const sendBtn = document.createElement("button");
+            sendBtn.type = "button";
+            sendBtn.className = "btn btn-sm btn-primary";
+            sendBtn.textContent = `Reply as @${post.account_handle.replace(/^@+/, "")}`;
+            sendBtn.addEventListener("click", () => replyFromDevInstagram(comment, textarea, sendBtn, post));
+            replyBox.appendChild(sendBtn);
+            item.appendChild(replyBox);
+          }
+
+          commentsWrap.appendChild(item);
+        }
+        body.appendChild(commentsWrap);
+
+        const draft = devIgCommentDrafts[post.id] || { username: "", text: "" };
+        const form = document.createElement("div");
+        form.className = "dev-ig-comment-form";
+        const formRow = document.createElement("div");
+        formRow.className = "dev-ig-comment-form-row";
+        const usernameInput = document.createElement("input");
+        usernameInput.type = "text";
+        usernameInput.placeholder = "dev_visitor";
+        usernameInput.value = draft.username || "";
+        usernameInput.maxLength = 100;
+        usernameInput.setAttribute("aria-label", "Dev commenter username");
+        const commentInput = document.createElement("textarea");
+        commentInput.maxLength = 2200;
+        commentInput.placeholder = "Write a fake comment as an Instagram user…";
+        commentInput.value = draft.text || "";
+        commentInput.rows = 1;
+        const syncDraft = () => {
+          devIgCommentDrafts[post.id] = { username: usernameInput.value, text: commentInput.value };
+        };
+        usernameInput.addEventListener("input", syncDraft);
+        commentInput.addEventListener("input", syncDraft);
+        formRow.append(usernameInput, commentInput);
+        form.appendChild(formRow);
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "btn btn-sm";
+        addBtn.textContent = "Add dev comment";
+        addBtn.addEventListener("click", () => addDevInstagramComment(post, usernameInput, commentInput, addBtn));
+        form.appendChild(addBtn);
+        body.appendChild(form);
+
+        card.appendChild(body);
+        devIgListEl.appendChild(card);
+      }
+    }
+
+    devIgListEl.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (!devIgListEl.contains(document.activeElement)) renderDevInstagram(true);
+      }, 0);
+    });
+
+    async function fetchDevInstagram() {
+      if (!isDevMode && pageDevIgEl.hidden) return;
+      try {
+        const res = await fetch("/api/dev/instagram/posts");
+        if (!res.ok) {
+          latestDevIgPosts = [];
+          renderDevInstagram(true);
+          return;
+        }
+        latestDevIgPosts = await res.json();
+        renderDevInstagram();
+      } catch {
+        // Dev Instagram is an optional Developer Mode view.
+      }
+    }
+
     async function refreshAll() {
       try {
-        await Promise.all([fetchHealth(), fetchSettings(), fetchAccounts(), fetchPosts(), fetchMediaLibrary(), fetchTemplates()]);
+        const tasks = [
+          fetchHealth(),
+          fetchSettings(),
+          fetchAccounts(),
+          fetchPosts(),
+          fetchMediaLibrary(),
+          fetchTemplates(),
+          fetchComments(),
+        ];
+        if (isDevMode && !pageDevIgEl.hidden) tasks.push(fetchDevInstagram());
+        await Promise.all(tasks);
       } catch (err) {
         showMessage(err.message, true);
       }
@@ -2140,10 +3065,10 @@
         const cfgRes = await fetch("/api/settings");
         if (cfgRes.ok) {
           const cfg = await cfgRes.json();
-          if (!cfg.mock_publish && (!cfg.meta_app_id || !cfg.has_meta_app_secret)) {
+          if (!cfg.dev_mode && (!cfg.meta_app_id || !cfg.has_meta_app_secret)) {
             closeAddAccountModal();
             settingsModal.hidden = false;
-            showMessage("Enter your Meta App ID & Secret in Settings, or turn on Mock Mode.", true);
+            showMessage("Enter your Meta App ID & Secret in Settings, or turn on Developer Mode.", true);
             return;
           }
         }
@@ -2183,7 +3108,7 @@
     document.getElementById("settings-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const body = {
-        mock_publish: document.getElementById("setting-mock-publish").checked,
+        dev_mode: document.getElementById("setting-dev-mode").checked,
         meta_app_id: document.getElementById("setting-meta-app-id").value.trim(),
         public_base_url: document.getElementById("setting-public-base-url").value.trim(),
         meta_oauth_redirect_uri: document.getElementById("setting-redirect-uri").value.trim(),
@@ -2201,7 +3126,7 @@
         settingsModal.hidden = true;
         try { sessionStorage.removeItem(AUTH_CACHE_KEY); } catch {}
         await refreshAll();
-        showMessage(`Settings saved (${body.mock_publish ? "Mock" : "Live"} workspace active).`);
+        showMessage(`Settings saved (${body.dev_mode ? "Developer" : "Live"} workspace active).`);
       } catch (err) {
         showMessage(`Save settings failed: ${err.message}`, true);
       }
@@ -2231,6 +3156,9 @@
           mediaWarning = mediaData.warning || null;
         }
 
+        const autoReplyMode = postAutoReplyMode.value || "OFF";
+        const autoReplyKeywords = document.getElementById("post-auto-reply-keywords").value.trim();
+        const autoReplyMessage = document.getElementById("post-auto-reply-message").value.trim();
         const postRes = await fetch("/api/posts", {
           method: "POST",
           headers: { "Content-Type": "application/json", ...auth.headers },
@@ -2241,11 +3169,15 @@
             scheduled_at: scheduledAt,
             user_timezone: detectedTimezone,
             status: targetStatus,
+            auto_reply_mode: autoReplyMode,
+            auto_reply_keywords: autoReplyKeywords,
+            auto_reply_message: autoReplyMessage,
           }),
         });
         handleAuthResult(accountId, auth, postRes.status);
         if (!postRes.ok) throw new Error(`Save failed: ${await extractError(postRes)}`);
         document.getElementById("post-form").reset();
+        setAutoReplyVisibility(postAutoReplyMode, postAutoReplyKeywordsField, postAutoReplyMessageField);
         updateFilePreview(null);
         captionCount.textContent = "0 / 2,200";
         await Promise.all([fetchPosts(), fetchMediaLibrary()]);

@@ -111,8 +111,8 @@ class BrowserPublisher(Publisher):
 
     publisher_type = "playwright_browser"
 
-    def __init__(self, *, mock_publish: bool = False) -> None:
-        self.mock_publish = mock_publish
+    def __init__(self, *, dev_mode: bool = False) -> None:
+        self.dev_mode = dev_mode
 
     async def capture_login_session(
         self,
@@ -121,13 +121,13 @@ class BrowserPublisher(Publisher):
         timeout_seconds: int = 300,
     ) -> BrowserLoginResult:
         """Open a visible Chromium window so the user logs into Instagram once."""
-        if self.mock_publish:
+        if self.dev_mode:
             suffix = uuid4().hex[:6]
             username = (handle_hint or f"local_creator_{suffix}").lstrip("@")
             user_id = f"browser_ig_{suffix}"
-            mock_state = {
+            dev_state = {
                 "cookies": [
-                    {"name": "sessionid", "value": f"mock_session_{uuid4().hex}", "domain": ".instagram.com", "path": "/"},
+                    {"name": "sessionid", "value": f"dev_session_{uuid4().hex}", "domain": ".instagram.com", "path": "/"},
                     {"name": "ds_user_id", "value": user_id, "domain": ".instagram.com", "path": "/"},
                 ],
                 "origins": [],
@@ -135,7 +135,7 @@ class BrowserPublisher(Publisher):
             return BrowserLoginResult(
                 ig_user_id=user_id,
                 username=username,
-                storage_state_json=json.dumps(mock_state),
+                storage_state_json=json.dumps(dev_state),
             )
 
         async_playwright = _import_playwright()
@@ -210,11 +210,11 @@ class BrowserPublisher(Publisher):
         local_media_path: str | None = None,
         caption: str = "",
     ) -> PublishResult:
-        if self.mock_publish:
+        if self.dev_mode:
             media_id = f"browser_media_{uuid4().hex[:12]}"
             return PublishResult(
                 media_id=media_id,
-                raw_payload={"id": media_id, "creation_id": creation_id, "mock": True},
+                raw_payload={"id": media_id, "creation_id": creation_id, "dev": True},
             )
 
         if not access_token:

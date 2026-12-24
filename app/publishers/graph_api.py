@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import hashlib
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
 import httpx
 
 from app.publishers.base import (
+    CommentReplyResult,
     ContainerResult,
     ContainerStatus,
     Publisher,
@@ -15,22 +18,75 @@ from app.publishers.base import (
 )
 
 
+def _dev_comments_for_media(ig_media_id: str) -> list[dict[str, Any]]:
+    """Return deterministic demo comment threads for a dev-published media item."""
+    digest = hashlib.sha1(ig_media_id.encode("utf-8")).hexdigest()[:8]
+    now = datetime.now(timezone.utc)
+
+    def stamp(minutes_ago: int) -> str:
+        return (now - timedelta(minutes=minutes_ago)).isoformat()
+
+    root_1 = f"dev_comment_{digest}_1"
+    root_2 = f"dev_comment_{digest}_2"
+    root_3 = f"dev_comment_{digest}_3"
+    return [
+        {
+            "id": root_1,
+            "text": "Love this post! 🔥",
+            "username": "dev_reader_a",
+            "from": {"id": f"dev_user_{digest}_a", "username": "dev_reader_a"},
+            "timestamp": stamp(40),
+            "like_count": 2,
+            "replies": {
+                "data": [
+                    {
+                        "id": f"dev_comment_{digest}_1_r1",
+                        "text": "Agreed, so good!",
+                        "username": "dev_reader_c",
+                        "from": {"id": f"dev_user_{digest}_c", "username": "dev_reader_c"},
+                        "timestamp": stamp(30),
+                        "like_count": 0,
+                    }
+                ]
+            },
+        },
+        {
+            "id": root_2,
+            "text": "What is the price for this?",
+            "username": "dev_reader_b",
+            "from": {"id": f"dev_user_{digest}_b", "username": "dev_reader_b"},
+            "timestamp": stamp(20),
+            "like_count": 1,
+            "replies": {"data": []},
+        },
+        {
+            "id": root_3,
+            "text": "Please share the link in bio",
+            "username": "dev_reader_d",
+            "from": {"id": f"dev_user_{digest}_d", "username": "dev_reader_d"},
+            "timestamp": stamp(10),
+            "like_count": 0,
+            "replies": {"data": []},
+        },
+    ]
+
+
 class GraphApiPublisher(Publisher):
-    """Instagram Graph API v27.0 publisher with local mock mode support."""
+    """Instagram Graph API v27.0 publisher with local Developer Mode support."""
 
     def __init__(
         self,
         *,
-        mock_publish: bool = True,
+        dev_mode: bool = True,
         api_version: str = "v27.0",
         base_url: str = "https://graph.instagram.com",
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
-        self.mock_publish = mock_publish
+        self.dev_mode = dev_mode
         self.api_version = api_version.strip("/")
         self.base_url = base_url.rstrip("/")
         self._http_client = http_client
-        self.publisher_type = "graph_api_mock" if mock_publish else "graph_api"
+        self.publisher_type = "graph_api_dev" if dev_mode else "graph_api"
 
     def _endpoint(self, path: str) -> str:
         return f"{self.base_url}/{self.api_version}/{path.lstrip('/')}"
@@ -77,11 +133,11 @@ class GraphApiPublisher(Publisher):
         image_url: str,
         caption: str,
     ) -> ContainerResult:
-        if self.mock_publish:
-            container_id = f"mock_container_{uuid4().hex[:12]}"
+        if self.dev_mode:
+            container_id = f"dev_container_{uuid4().hex[:12]}"
             return ContainerResult(
                 container_id=container_id,
-                raw_payload={"id": container_id, "mock": True, "image_url": image_url},
+                raw_payload={"id": container_id, "dev": True, "image_url": image_url},
             )
 
         if not ig_user_id:
@@ -109,10 +165,10 @@ class GraphApiPublisher(Publisher):
         container_id: str,
         access_token: str | None,
     ) -> ContainerStatus:
-        if self.mock_publish:
+        if self.dev_mode:
             return ContainerStatus(
                 status_code="FINISHED",
-                raw_payload={"id": container_id, "status_code": "FINISHED", "mock": True},
+                raw_payload={"id": container_id, "status_code": "FINISHED", "dev": True},
             )
 
         if not access_token:
@@ -138,11 +194,11 @@ class GraphApiPublisher(Publisher):
         access_token: str | None,
         creation_id: str,
     ) -> PublishResult:
-        if self.mock_publish:
-            media_id = f"mock_media_{uuid4().hex[:12]}"
+        if self.dev_mode:
+            media_id = f"dev_media_{uuid4().hex[:12]}"
             return PublishResult(
                 media_id=media_id,
-                raw_payload={"id": media_id, "creation_id": creation_id, "mock": True},
+                raw_payload={"id": media_id, "creation_id": creation_id, "dev": True},
             )
 
         if not ig_user_id:
@@ -162,3 +218,88 @@ class GraphApiPublisher(Publisher):
         if not media_id:
             raise TerminalPublishError("Instagram API response missing media id.", payload=payload)
         return PublishResult(media_id=str(media_id), raw_payload=payload)
+
+    async def list_comments(
+        self,
+        *,
+        ig_media_id: str,
+        access_token: str | None,
+    ) -> list[dict[str, Any]]:
+        """Fetch comments (including nested replies) for a media item."""
+        if self.dev_mode:
+            return _dev_comments_for_media(ig_media_id)
+
+        if not ig_media_id:
+            raise TerminalPublishError("Missing ig_media_id when fetching comments.")
+        if not access_token:
+            raise TerminalPublishError("Missing access_token when fetching comments.")
+
+        fields = (
+            "id,text,username,from,timestamp,like_count,"
+            "replies{id,text,username,from,timestamp,like_count}"
+        )
+        comments: list[dict[str, Any]] = []
+        after: str | None = None
+        for _ in range(20):
+            params: dict[str, Any] = {
+                "fields": fields,
+                "limit": 100,
+                "access_token": access_token,
+            }
+            if after:
+                params["after"] = after
+            payload = await self._request(
+                "GET",
+                self._endpoint(f"{ig_media_id}/comments"),
+                params=params,
+            )
+            data = payload.get("data") or []
+            if isinstance(data, list):
+                comments.extend(item for item in data if isinstance(item, dict))
+            paging = payload.get("paging") or {}
+            cursors = paging.get("cursors") or {}
+            after = cursors.get("after")
+            if not paging.get("next") or not after or not data:
+                break
+        return comments
+
+    async def reply_to_comment(
+        self,
+        *,
+        ig_comment_id: str,
+        access_token: str | None,
+        message: str,
+    ) -> CommentReplyResult:
+        """Post a public reply to a root-level Instagram comment."""
+        if self.dev_mode:
+            reply_id = f"dev_reply_{uuid4().hex[:12]}"
+            return CommentReplyResult(
+                reply_id=reply_id,
+                raw_payload={
+                    "id": reply_id,
+                    "parent_id": ig_comment_id,
+                    "message": message,
+                    "dev": True,
+                },
+            )
+
+        if not ig_comment_id:
+            raise TerminalPublishError("Missing ig_comment_id when replying to a comment.")
+        if not access_token:
+            raise TerminalPublishError("Missing access_token when replying to a comment.")
+
+        payload = await self._request(
+            "POST",
+            self._endpoint(f"{ig_comment_id}/replies"),
+            data={
+                "message": message,
+                "access_token": access_token,
+            },
+        )
+        reply_id = payload.get("id")
+        if not reply_id:
+            raise TerminalPublishError(
+                "Instagram API response missing comment reply id.",
+                payload=payload,
+            )
+        return CommentReplyResult(reply_id=str(reply_id), raw_payload=payload)

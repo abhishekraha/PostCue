@@ -133,7 +133,7 @@ def ensure_env_fernet_key(
                     "MEDIA_DIR=./data/media",
                     "LOG_FILE=./data/logs/postcue.log",
                     "MAX_UPLOAD_BYTES=8388608",
-                    "MOCK_PUBLISH=true",
+                    "DEV_MODE=true",
                     "PUBLIC_BASE_URL=http://localhost:8000",
                     "IG_GRAPH_API_VERSION=v27.0",
                     "IG_GRAPH_API_BASE_URL=https://graph.instagram.com",

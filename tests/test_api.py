@@ -24,7 +24,7 @@ def _make_test_settings(tmp_path: Path, **overrides) -> Settings:
         media_dir=data_dir / "media",
         database_url=f"sqlite+aiosqlite:///{(data_dir / 'api.db').as_posix()}",
         enable_embedded_worker=False,
-        mock_publish=True,
+        dev_mode=True,
         fernet_key=generate_fernet_key(),
         public_base_url="https://example.com",
     )
@@ -47,7 +47,7 @@ async def test_health_endpoint(tmp_path: Path):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             res = await client.get("/api/health")
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "db_ok": True, "mock_publish": True}
+    assert res.json() == {"status": "ok", "db_ok": True, "dev_mode": True}
 
 
 @pytest.mark.asyncio
