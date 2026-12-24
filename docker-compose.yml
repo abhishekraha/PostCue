@@ -1,0 +1,30 @@
+# FERNET_KEY must be set in .env or passed via your environment.
+# Generate one with:
+#   python -m app.security generate-key
+
+services:
+  postcue:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MOCK_PUBLISH: "true"
+      ENABLE_EMBEDDED_WORKER: "true"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

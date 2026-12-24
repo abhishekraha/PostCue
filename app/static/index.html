@@ -1,0 +1,2136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PostCue — Instagram Post Scheduler</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --surface: #ffffff;
+      --surface-subtle: #f9fafb;
+      --border: #e4e7ec;
+      --text: #101828;
+      --text-muted: #667085;
+      --accent: #6366f1;
+      --accent-grad: linear-gradient(135deg, #4f46e5 0%, #0ea5e9 100%);
+      --danger: #d92d20;
+      --danger-bg: #fef3f2;
+      --danger-border: #fecdca;
+      --success: #067647;
+      --success-bg: #ecfdf3;
+      --success-border: #abefc6;
+      --warn: #b54708;
+      --warn-bg: #fffaeb;
+      --warn-border: #fedf89;
+      --info: #175cd3;
+      --info-bg: #eff8ff;
+      --info-border: #b2ddff;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.05);
+      --radius: 14px;
+      --radius-sm: 9px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0e14;
+        --surface: #131823;
+        --surface-subtle: #19202e;
+        --border: #252e40;
+        --text: #f2f4f7;
+        --text-muted: #98a2b3;
+        --danger-bg: rgba(217, 45, 32, 0.14);
+        --danger-border: rgba(249, 112, 102, 0.35);
+        --success-bg: rgba(6, 118, 71, 0.18);
+        --success-border: rgba(71, 205, 137, 0.35);
+        --warn-bg: rgba(181, 71, 8, 0.18);
+        --warn-border: rgba(253, 176, 34, 0.35);
+        --info-bg: rgba(23, 92, 211, 0.18);
+        --info-border: rgba(83, 177, 253, 0.35);
+        --shadow: 0 4px 20px rgba(0, 0, 0, 0.32);
+      }
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: color-mix(in srgb, var(--surface) 90%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 0.8rem 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .brand-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--accent-grad);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+    }
+
+    .brand-title { font-size: 1.08rem; font-weight: 700; letter-spacing: -0.02em; }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.25rem 0.62rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .pill.mock { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+    .pill.live { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
+
+    .dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; }
+    .dot.pulse { animation: pulse 2s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .nav-link {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      text-decoration: none;
+      padding: 0.3rem 0.55rem;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .nav-link:hover { color: var(--text); background: var(--surface-subtle); }
+
+    main {
+      max-width: 980px;
+      margin: 2rem auto 3rem;
+      padding: 0 1.25rem;
+      display: grid;
+      gap: 1.25rem;
+    }
+
+    .banner {
+      display: none;
+      padding: 0.78rem 1rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-size: 0.88rem;
+      font-weight: 500;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .banner.info { display: flex; background: var(--info-bg); border-color: var(--info-border); color: var(--info); }
+    .banner.warn { display: flex; background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+    .banner.error { display: flex; background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.35rem;
+      box-shadow: var(--shadow);
+    }
+
+    .onboarding-card {
+      max-width: 480px;
+      width: 100%;
+      margin: 2.5rem auto 0;
+      text-align: center;
+      padding: 2rem 1.75rem;
+    }
+
+    .onboarding-icon {
+      width: 52px;
+      height: 52px;
+      margin: 0 auto 1rem;
+      border-radius: 16px;
+      background: var(--accent-grad);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 8px 20px rgba(99, 102, 241, 0.32);
+    }
+
+    .onboarding-title { margin: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }
+    .onboarding-desc { margin: 0.4rem auto 1.4rem; max-width: 360px; font-size: 0.9rem; color: var(--text-muted); }
+
+    .onboarding-card form { text-align: left; }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .card-title { margin: 0; font-size: 1rem; font-weight: 650; letter-spacing: -0.01em; }
+    .card-desc { margin: 0.15rem 0 0; font-size: 0.82rem; color: var(--text-muted); }
+
+    .field { margin-bottom: 0.95rem; }
+    .field:last-child { margin-bottom: 0; }
+
+    .field-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+    }
+
+    .hint { font-size: 0.75rem; font-weight: 400; color: var(--text-muted); }
+
+    .inline-account-row {
+      display: flex;
+      gap: 0.5rem;
+      align-items: stretch;
+    }
+
+    input[type="text"],
+    input[type="number"],
+    input[type="password"],
+    input[type="datetime-local"],
+    select,
+    textarea {
+      width: 100%;
+      font: inherit;
+      font-size: 0.9rem;
+      padding: 0.56rem 0.72rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16);
+      background: var(--surface);
+    }
+
+    textarea { resize: vertical; min-height: 92px; }
+
+    .dropzone {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      padding: 0.85rem;
+      border: 1.5px dashed var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      cursor: pointer;
+    }
+
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 6%, var(--surface-subtle));
+    }
+
+    .dropzone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+
+    .preview-thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: 8px;
+      object-fit: cover;
+      flex-shrink: 0;
+      display: none;
+    }
+
+    .dropzone-placeholder {
+      width: 56px;
+      height: 56px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.6rem 0.75rem;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      font-size: 0.84rem;
+      font-weight: 500;
+    }
+
+    .switch-row input { width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      font: inherit;
+      font-size: 0.86rem;
+      font-weight: 600;
+      padding: 0.56rem 0.95rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: opacity 0.15s, background 0.15s;
+    }
+
+    .btn:hover { background: var(--surface-subtle); }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+
+    .btn-primary {
+      background: var(--accent-grad);
+      color: #fff;
+      border-color: transparent;
+      box-shadow: 0 3px 10px rgba(99, 102, 241, 0.28);
+    }
+
+    .btn-primary:hover { background: var(--accent-grad); opacity: 0.93; }
+
+    .btn-danger { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-border); }
+    .btn-danger:hover { background: color-mix(in srgb, var(--danger) 18%, transparent); }
+
+    .btn-sm { font-size: 0.78rem; padding: 0.34rem 0.65rem; }
+    .btn-block { width: 100%; }
+
+    .advanced-box {
+      margin-top: 1.1rem;
+      text-align: left;
+      border-top: 1px solid var(--border);
+      padding-top: 0.85rem;
+    }
+
+    details > summary {
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    details > summary::-webkit-details-marker { display: none; }
+    details[open] > summary { margin-bottom: 0.75rem; color: var(--text); }
+
+    .sub-details {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.7rem 0.85rem;
+      margin-top: 0.65rem;
+      background: var(--surface-subtle);
+    }
+
+    .filters { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+
+    .filter-btn {
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.26rem 0.62rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .filter-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+
+    th {
+      text-align: left;
+      font-size: 0.73rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      padding: 0.55rem 0.65rem;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    td { padding: 0.7rem 0.65rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.18rem 0.52rem;
+      border-radius: 999px;
+      font-size: 0.71rem;
+      font-weight: 650;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .badge-SCHEDULED { background: var(--info-bg); border-color: var(--info-border); color: var(--info); }
+    .badge-PUBLISHED { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
+    .badge-PROCESSING_CONTAINER,
+    .badge-CONTAINER_READY,
+    .badge-PUBLISHING,
+    .badge-FAILED_RETRYABLE { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+    .badge-FAILED_TERMINAL { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.77rem;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      padding: 0.12rem 0.4rem;
+      border-radius: 6px;
+    }
+
+    .avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      background: var(--accent-grad);
+      color: #fff;
+      font-size: 0.7rem;
+      font-weight: 700;
+      display: inline-grid;
+      place-items: center;
+      margin-right: 0.45rem;
+      flex-shrink: 0;
+    }
+
+    .handle-cell { display: flex; align-items: center; font-weight: 600; gap: 0.3rem; }
+    .error-text { color: var(--danger); font-size: 0.78rem; max-width: 240px; word-break: break-word; }
+    .empty-state { text-align: center; color: var(--text-muted); padding: 1.4rem 0.75rem; font-size: 0.85rem; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(4px);
+      display: grid;
+      place-items: center;
+      padding: 1rem;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 460px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.35rem;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+    @media (max-width: 640px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.85rem 1rem;
+      box-shadow: var(--shadow);
+    }
+    .kpi-label { font-size: 0.74rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 1.55rem; font-weight: 700; margin-top: 0.15rem; letter-spacing: -0.02em; }
+
+    .chip-row { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.45rem; align-items: center; }
+    .chip {
+      font: inherit; font-size: 0.73rem; font-weight: 600;
+      padding: 0.22rem 0.55rem; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--surface-subtle);
+      color: var(--text); cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 0.35rem;
+    }
+    .cal-head { font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-align: center; padding-bottom: 0.25rem; }
+    .cal-cell {
+      min-height: 76px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.3rem;
+      background: var(--surface-subtle);
+      font-size: 0.72rem;
+    }
+    .cal-cell.empty { opacity: 0.35; }
+    .cal-day { font-weight: 700; color: var(--text-muted); margin-bottom: 0.2rem; }
+    .cal-item {
+      display: block;
+      margin-bottom: 0.2rem;
+      padding: 0.14rem 0.3rem;
+      border-radius: 5px;
+      background: var(--info-bg);
+      color: var(--info);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+    .cal-item.PUBLISHED { background: var(--success-bg); color: var(--success); }
+    .cal-item.DRAFT { background: var(--surface); color: var(--text-muted); border: 1px solid var(--border); }
+    .cal-item.FAILED_RETRYABLE, .cal-item.FAILED_TERMINAL { background: var(--danger-bg); color: var(--danger); }
+
+    pre.json-box {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.65rem;
+      font-size: 0.75rem;
+      overflow-x: auto;
+      margin: 0.35rem 0 0;
+    }
+
+    .workspace-shell {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 1.25rem;
+      align-items: start;
+    }
+    @media (max-width: 780px) {
+      .workspace-shell { grid-template-columns: 1fr; }
+    }
+    .sidebar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.9rem;
+      box-shadow: var(--shadow);
+      position: sticky;
+      top: 4.5rem;
+    }
+    .side-nav { display: grid; gap: 0.3rem; }
+    .side-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      font: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      padding: 0.55rem 0.75rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      text-align: left;
+    }
+    .side-link:hover { background: var(--surface-subtle); color: var(--text); }
+    .side-link.active {
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+      color: var(--accent);
+    }
+    .side-divider { border: 0; border-top: 1px solid var(--border); margin: 0.85rem 0; }
+    .side-heading {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      padding: 0 0.4rem;
+      margin-bottom: 0.45rem;
+    }
+    .side-stat {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.32rem 0.45rem;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+    .side-stat strong {
+      font-size: 0.82rem;
+      color: var(--text);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      padding: 0.08rem 0.45rem;
+      border-radius: 999px;
+      min-width: 26px;
+      text-align: center;
+    }
+
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+    @media (max-width: 560px) { .row-2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="17" rx="3"></rect>
+            <line x1="8" y1="2" x2="8" y2="6"></line>
+            <line x1="16" y1="2" x2="16" y2="6"></line>
+            <polyline points="9 13 11.5 15.5 16 10.5"></polyline>
+          </svg>
+        </span>
+        <span class="brand-title">PostCue</span>
+      </a>
+      <div class="topbar-actions">
+        <span id="mode-pill" class="pill"><span class="dot pulse"></span>Checking…</span>
+        <button id="lock-all-btn" class="btn btn-sm" type="button" title="Clear cached account passwords for this session">Locked</button>
+        <button id="open-settings-btn" class="nav-link" type="button">Settings</button>
+        <a class="nav-link" href="/docs">Docs</a>
+        <button id="refresh-btn" class="btn btn-sm" type="button">Refresh</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="message" class="banner" role="status" aria-live="polite">
+      <span id="message-text"></span>
+      <button id="message-close" class="btn btn-sm" type="button">Dismiss</button>
+    </div>
+
+    <!-- Lock Screen: Shown whenever protected accounts exist and none are unlocked in this session -->
+    <section id="lock-screen-view" class="card onboarding-card" hidden>
+      <div class="onboarding-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="11" width="16" height="10" rx="2"></rect>
+          <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+        </svg>
+      </div>
+      <h1 class="onboarding-title">Workspace locked</h1>
+      <p class="onboarding-desc">Enter your local PostCue password to view and manage your accounts and scheduled posts.</p>
+      <form id="unlock-form" style="text-align:left;">
+        <div class="field">
+          <label class="field-label" for="unlock-account">Account</label>
+          <select id="unlock-account" required></select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="unlock-password">Local Password</label>
+          <input id="unlock-password" type="password" placeholder="Enter local PostCue password" autocomplete="current-password" required>
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Unlock Workspace</button>
+      </form>
+    </section>
+
+    <!-- Step 1: Shown ONLY when there are no connected accounts yet -->
+    <section id="onboarding-view" class="card onboarding-card">
+      <div class="onboarding-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="17" rx="3"></rect>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <polyline points="9 13 11.5 15.5 16 10.5"></polyline>
+        </svg>
+      </div>
+      <h1 class="onboarding-title">Connect your Instagram</h1>
+      <p class="onboarding-desc">Log in once to start scheduling posts from your computer. No developer setup required.</p>
+
+      <div id="onboarding-form-slot"></div>
+    </section>
+
+    <!-- Step 2: Shown once at least 1 account is connected (and unlocked) -->
+    <div id="workspace-view" class="workspace-shell" hidden>
+      <aside class="sidebar" aria-label="Workspace navigation">
+        <nav class="side-nav">
+          <button id="nav-schedule-btn" class="side-link active" type="button">
+            <span>Schedule</span>
+          </button>
+          <button id="nav-admin-btn" class="side-link" type="button">
+            <span>Admin</span>
+          </button>
+        </nav>
+        <hr class="side-divider">
+        <div class="side-heading">Schedule Summary</div>
+        <div class="side-stat"><span>Scheduled</span><strong id="side-scheduled">0</strong></div>
+        <div class="side-stat"><span>Drafts</span><strong id="side-drafts">0</strong></div>
+        <div class="side-stat"><span>Published</span><strong id="side-published">0</strong></div>
+        <div class="side-stat"><span>Failed</span><strong id="side-failed">0</strong></div>
+      </aside>
+
+      <div style="display:grid;gap:1.25rem;min-width:0;">
+        <div id="page-schedule" style="display:grid;gap:1.25rem;">
+          <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Schedule Post</h2>
+            <p class="card-desc">Pick an account, upload or reuse a JPEG, and choose when to publish.</p>
+          </div>
+          <span class="pill" title="Auto-detected browser timezone"><span id="detected-tz">UTC</span></span>
+        </div>
+
+        <form id="post-form">
+          <div class="field">
+            <label class="field-label" for="post-account">Account</label>
+            <div class="inline-account-row">
+              <select id="post-account" name="account_id" required></select>
+              <button id="add-another-account-btn" class="btn btn-sm" type="button">+ Add account</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="post-file">Image <span class="hint">JPEG, PNG, or WebP (PNG/WebP auto-convert to JPEG)</span></label>
+            <div class="dropzone" id="dropzone">
+              <img id="file-preview" class="preview-thumb" alt="Selected image preview">
+              <div id="file-placeholder" class="dropzone-placeholder" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+              </div>
+              <div>
+                <div id="file-label" style="font-size:0.86rem;font-weight:600;">Choose an image or drop it here</div>
+                <div class="hint" id="file-meta">Max 8 MB</div>
+              </div>
+              <input id="post-file" name="file" type="file" accept="image/jpeg,image/png,image/webp">
+            </div>
+            <div class="inline-account-row" style="margin-top:0.5rem;">
+              <select id="existing-media-select">
+                <option value="">Or reuse an uploaded image…</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label class="field-label" for="post-caption">
+                <span>Caption</span>
+                <span class="hint"><span id="hashtag-count">0 / 30 #</span> &middot; <span id="caption-count">0 / 2,200</span></span>
+              </label>
+              <textarea id="post-caption" name="caption" maxlength="2200" placeholder="Write a caption… (Ctrl+Enter to schedule)"></textarea>
+              <div class="chip-row" id="template-chips">
+                <button id="save-template-btn" class="chip" type="button">+ Save caption template</button>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="post-scheduled-at">Scheduled Time <span class="hint">Local time</span></label>
+              <input id="post-scheduled-at" name="scheduled_at" type="datetime-local" required>
+              <div class="chip-row">
+                <button class="chip preset-btn" type="button" data-preset="10m">+10 min</button>
+                <button class="chip preset-btn" type="button" data-preset="tonight">Tonight 7 PM</button>
+                <button class="chip preset-btn" type="button" data-preset="tomorrow">Tomorrow 9 AM</button>
+                <button class="chip preset-btn" type="button" data-preset="monday">Next Mon 10 AM</button>
+              </div>
+              <div id="live-preview-card" hidden style="margin-top:0.75rem;border:1px solid var(--border);border-radius:10px;padding:0.65rem;background:var(--surface-subtle);">
+                <div style="display:flex;align-items:center;gap:0.45rem;margin-bottom:0.4rem;">
+                  <span id="preview-avatar" class="avatar" style="width:22px;height:22px;font-size:0.62rem;margin:0;"></span>
+                  <strong id="preview-handle" style="font-size:0.78rem;">@account</strong>
+                  <span class="hint" style="margin-left:auto;">Preview</span>
+                </div>
+                <img id="preview-card-img" alt="Post preview" style="width:100%;max-height:180px;object-fit:cover;border-radius:6px;display:none;margin-bottom:0.4rem;">
+                <div id="preview-card-caption" style="font-size:0.78rem;white-space:pre-wrap;word-break:break-word;color:var(--text);"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <button class="btn btn-primary btn-block" type="submit" data-submit-mode="SCHEDULED">Schedule Post</button>
+            <button id="save-draft-btn" class="btn btn-block" type="button">Save as Draft</button>
+          </div>
+        </form>
+      </section>
+        </div>
+
+        <div id="page-admin" hidden style="display:grid;gap:1.25rem;">
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-label">Scheduled</div><div class="kpi-value" id="kpi-scheduled">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Drafts</div><div class="kpi-value" id="kpi-drafts">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Published</div><div class="kpi-value" id="kpi-published">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Failed</div><div class="kpi-value" id="kpi-failed">0</div></div>
+          </div>
+
+          <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Scheduled Posts</h2>
+            <p class="card-desc">Auto-refreshes every 5 seconds.</p>
+          </div>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+            <input id="post-search" type="text" placeholder="Search captions…" style="width:170px;padding:0.3rem 0.55rem;font-size:0.8rem;">
+            <button id="view-list-btn" class="filter-btn active" type="button">List</button>
+            <button id="view-cal-btn" class="filter-btn" type="button">Calendar</button>
+            <a class="btn btn-sm" href="/api/posts/export.csv" style="text-decoration:none;">Export CSV</a>
+          </div>
+        </div>
+        <div class="filters" id="status-filters" style="margin-bottom:0.8rem;">
+          <button type="button" class="filter-btn active" data-filter="">All</button>
+          <button type="button" class="filter-btn" data-filter="DRAFT">Draft</button>
+          <button type="button" class="filter-btn" data-filter="SCHEDULED">Scheduled</button>
+          <button type="button" class="filter-btn" data-filter="PUBLISHED">Published</button>
+          <button type="button" class="filter-btn" data-filter="FAILED">Failed</button>
+          <button type="button" class="filter-btn" data-filter="CANCELLED">Cancelled</button>
+        </div>
+        <div id="posts-list-wrap" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Caption</th>
+                <th>Scheduled Time</th>
+                <th>IG Media ID</th>
+                <th>Last Error</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="posts-tbody">
+              <tr><td colspan="6" class="empty-state">No posts scheduled yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="posts-calendar-wrap" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.6rem;">
+            <button id="cal-prev-btn" class="btn btn-sm" type="button">&larr; Prev</button>
+            <strong id="cal-month-label"></strong>
+            <button id="cal-next-btn" class="btn btn-sm" type="button">Next &rarr;</button>
+          </div>
+          <div class="cal-grid" id="cal-grid"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Connected Accounts</h2>
+            <p class="card-desc" id="accounts-count">0 accounts</p>
+          </div>
+          <button id="add-account-table-btn" class="btn btn-sm" type="button">+ Add another account</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Handle</th>
+                <th>Expires</th>
+                <th>Auto-Renew</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="accounts-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Reusable Add Account form (rendered in onboarding card OR inside modal) -->
+  <div id="add-account-widget" hidden>
+    <form id="browser-login-form">
+      <div class="field">
+        <label class="field-label" for="browser-handle-hint">Instagram Handle <span class="hint">optional</span></label>
+        <input id="browser-handle-hint" type="text" placeholder="@yourhandle">
+      </div>
+      <div class="field">
+        <label class="field-label" for="browser-local-password">Local Password <span class="hint">min 4 chars</span></label>
+        <input id="browser-local-password" type="password" minlength="4" placeholder="Create a local password for PostCue" autocomplete="new-password">
+        <div class="hint" style="margin-top:0.25rem;">This is a local password for PostCue only — it does <strong>not</strong> need to match your Instagram password. Only people with this password can change or schedule things for this account.</div>
+      </div>
+      <button id="browser-login-btn" class="btn btn-primary btn-block" type="submit">Add Instagram Account</button>
+    </form>
+
+    <div class="advanced-box">
+      <details>
+        <summary><span>Advanced connection options</span><span class="hint">+</span></summary>
+
+        <details class="sub-details">
+          <summary><span>Import Saved Session (Headless / Docker)</span><span class="hint">+</span></summary>
+          <form id="browser-session-form">
+            <div class="field">
+              <label class="field-label" for="session-handle">Handle</label>
+              <input id="session-handle" type="text" placeholder="@yourhandle" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="session-json">Playwright storage_state JSON</label>
+              <textarea id="session-json" rows="3" placeholder='{"cookies": [...], "origins": []}' required></textarea>
+            </div>
+            <div class="field">
+              <label class="field-label" for="session-local-password">Local Password <span class="hint">not your IG password</span></label>
+              <input id="session-local-password" type="password" minlength="4" placeholder="Optional local password" autocomplete="new-password">
+            </div>
+            <button class="btn btn-sm btn-block" type="submit">Import Session</button>
+          </form>
+        </details>
+
+        <details class="sub-details">
+          <summary><span>Official Meta OAuth</span><span class="hint">+</span></summary>
+          <form id="oauth-form">
+            <div class="field">
+              <label class="field-label" for="token-days">Token active days <span class="hint">1–60</span></label>
+              <input id="token-days" type="number" min="1" max="60" value="60" required>
+            </div>
+            <div class="field">
+              <label class="switch-row" for="auto-renew">
+                <span>Auto-renew token before expiry</span>
+                <input id="auto-renew" type="checkbox" checked>
+              </label>
+            </div>
+            <button class="btn btn-sm btn-block" type="submit">Connect via Meta OAuth</button>
+          </form>
+        </details>
+
+        <details class="sub-details">
+          <summary><span>Add Mock Account (Testing)</span><span class="hint">+</span></summary>
+          <form id="account-form">
+            <div class="field">
+              <label class="field-label" for="account-handle">Handle</label>
+              <input id="account-handle" name="handle" type="text" placeholder="@example_account" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="account-ig-user-id">IG User ID <span class="hint">optional</span></label>
+              <input id="account-ig-user-id" name="ig_user_id" type="text" placeholder="17841400000000000">
+            </div>
+            <div class="field">
+              <label class="field-label" for="account-local-password">Local Password <span class="hint">not your IG password</span></label>
+              <input id="account-local-password" type="password" minlength="4" placeholder="Optional local password" autocomplete="new-password">
+            </div>
+            <button class="btn btn-sm btn-block" type="submit">Add Mock Account</button>
+          </form>
+        </details>
+      </details>
+    </div>
+  </div>
+
+  <!-- Modal: Add Another Account -->
+  <div id="account-modal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="card-header">
+        <h2 class="card-title">Add another account</h2>
+        <button id="close-account-modal" class="btn btn-sm" type="button">Close</button>
+      </div>
+      <div id="modal-form-slot"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Edit Post -->
+  <div id="edit-post-modal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="card-header">
+        <h2 class="card-title">Edit post</h2>
+        <button id="close-edit-modal" class="btn btn-sm" type="button">Close</button>
+      </div>
+      <form id="edit-post-form">
+        <input id="edit-post-id" type="hidden">
+        <input id="edit-post-account-id" type="hidden">
+        <div class="field">
+          <label class="field-label" for="edit-post-caption">Caption</label>
+          <textarea id="edit-post-caption" maxlength="2200" rows="4"></textarea>
+        </div>
+        <div class="field">
+          <label class="field-label" for="edit-post-time">Scheduled Time <span class="hint">Local time</span></label>
+          <input id="edit-post-time" type="datetime-local">
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Save Changes</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Post History -->
+  <div id="history-modal" class="modal-backdrop" hidden>
+    <div class="modal" style="max-width:560px;">
+      <div class="card-header">
+        <h2 class="card-title">Publish Attempt History</h2>
+        <button id="close-history-modal" class="btn btn-sm" type="button">Close</button>
+      </div>
+      <div id="history-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: App Settings -->
+  <div id="settings-modal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="card-header">
+        <h2 class="card-title">App Settings</h2>
+        <button id="close-settings-modal" class="btn btn-sm" type="button">Close</button>
+      </div>
+      <form id="settings-form">
+        <div class="field">
+          <label class="switch-row" for="setting-mock-publish">
+            <span>Mock Mode (test locally without Instagram)</span>
+            <input id="setting-mock-publish" type="checkbox">
+          </label>
+        </div>
+        <div class="field">
+          <label class="field-label" for="setting-meta-app-id">Meta App ID <span class="hint">optional (OAuth only)</span></label>
+          <input id="setting-meta-app-id" type="text" placeholder="123456789012345">
+        </div>
+        <div class="field">
+          <label class="field-label" for="setting-meta-app-secret">
+            <span>Meta App Secret</span>
+            <span id="secret-status" class="hint">Not set</span>
+          </label>
+          <input id="setting-meta-app-secret" type="password" placeholder="Leave blank to keep existing" autocomplete="off">
+        </div>
+        <div class="field">
+          <label class="field-label" for="setting-public-base-url">Public Base URL</label>
+          <input id="setting-public-base-url" type="text" placeholder="http://localhost:8000">
+        </div>
+        <div class="field">
+          <label class="field-label" for="setting-redirect-uri">OAuth Redirect URI <span class="hint">optional</span></label>
+          <input id="setting-redirect-uri" type="text" placeholder="Auto: <Public Base URL>/api/accounts/oauth/callback">
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Save Settings</button>
+      </form>
+      <div style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px solid var(--border);display:flex;gap:0.5rem;">
+        <a class="btn btn-sm btn-block" href="/api/backup.json" style="text-decoration:none;">Download Backup (JSON)</a>
+        <a class="btn btn-sm btn-block" href="/api/posts/export.csv" style="text-decoration:none;">Export Schedule (CSV)</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const detectedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    document.getElementById("detected-tz").textContent = detectedTimezone;
+
+    const messageEl = document.getElementById("message");
+    const messageText = document.getElementById("message-text");
+    const messageClose = document.getElementById("message-close");
+    const modePill = document.getElementById("mode-pill");
+    const onboardingView = document.getElementById("onboarding-view");
+    const workspaceView = document.getElementById("workspace-view");
+    const onboardingFormSlot = document.getElementById("onboarding-form-slot");
+    const modalFormSlot = document.getElementById("modal-form-slot");
+    const addAccountWidget = document.getElementById("add-account-widget");
+    const accountModal = document.getElementById("account-modal");
+    const settingsModal = document.getElementById("settings-modal");
+    const secretStatus = document.getElementById("secret-status");
+    const accountSelect = document.getElementById("post-account");
+    const accountsTbody = document.getElementById("accounts-tbody");
+    const accountsCount = document.getElementById("accounts-count");
+    const postsTbody = document.getElementById("posts-tbody");
+    const fileInput = document.getElementById("post-file");
+    const filePreview = document.getElementById("file-preview");
+    const filePlaceholder = document.getElementById("file-placeholder");
+    const fileLabel = document.getElementById("file-label");
+    const fileMeta = document.getElementById("file-meta");
+    const dropzone = document.getElementById("dropzone");
+    const captionEl = document.getElementById("post-caption");
+    const captionCount = document.getElementById("caption-count");
+    const browserLoginBtn = document.getElementById("browser-login-btn");
+
+    let activeFilter = "";
+    let latestPosts = [];
+    let latestAccounts = [];
+    let messageTimer = null;
+
+    const AUTH_CACHE_KEY = "postcue_acct_auth_v1";
+    const AUTH_TTL_MS = 5 * 60 * 1000; // 5 minutes, sessionStorage only
+
+    function readAuthCache() {
+      try {
+        const raw = sessionStorage.getItem(AUTH_CACHE_KEY);
+        return raw ? JSON.parse(raw) : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function writeAuthCache(cache) {
+      try {
+        sessionStorage.setItem(AUTH_CACHE_KEY, JSON.stringify(cache));
+      } catch {}
+    }
+
+    function getCachedPassword(accountId) {
+      const cache = readAuthCache();
+      const entry = cache[accountId];
+      if (!entry) return null;
+      if (!entry.expiresAt || Date.now() >= entry.expiresAt) {
+        delete cache[accountId];
+        writeAuthCache(cache);
+        return null;
+      }
+      return entry.password;
+    }
+
+    const lockAllBtn = document.getElementById("lock-all-btn");
+    const lockScreenView = document.getElementById("lock-screen-view");
+    const unlockForm = document.getElementById("unlock-form");
+    const unlockAccountSelect = document.getElementById("unlock-account");
+    const unlockPasswordInput = document.getElementById("unlock-password");
+
+    function hasAnyUnlockedAccount() {
+      const cache = readAuthCache();
+      const now = Date.now();
+      return Object.values(cache).some((e) => e && e.expiresAt && now < e.expiresAt);
+    }
+
+    function needsScreenLock(accounts) {
+      const hasProtected = accounts.some((a) => a.has_local_password);
+      return hasProtected && !hasAnyUnlockedAccount();
+    }
+
+    function updateLockAllButton() {
+      const hasUnlocked = hasAnyUnlockedAccount();
+      lockAllBtn.hidden = false;
+      lockAllBtn.textContent = hasUnlocked ? "Lock" : "Locked";
+      lockAllBtn.style.opacity = hasUnlocked ? "1" : "0.65";
+    }
+
+    lockAllBtn.addEventListener("click", () => {
+      try { sessionStorage.removeItem(AUTH_CACHE_KEY); } catch {}
+      updateLockAllButton();
+      renderAccounts(latestAccounts);
+      showMessage("Cleared session password cache. Protected actions will ask for your password again.");
+    });
+
+    unlockForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const accountId = unlockAccountSelect.value;
+      const password = unlockPasswordInput.value;
+      if (!accountId || !password) return;
+      try {
+        const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/unlock`, {
+          method: "POST",
+          headers: { "X-Account-Password": password },
+        });
+        if (!res.ok) throw new Error(await extractError(res));
+        setCachedPassword(accountId, password);
+        unlockPasswordInput.value = "";
+        showMessage("Workspace unlocked for 5 minutes.");
+        renderAccounts(latestAccounts);
+      } catch (err) {
+        showMessage(`Unlock failed: ${err.message}`, true);
+      }
+    });
+
+    function setCachedPassword(accountId, password) {
+      if (!password) return;
+      const cache = readAuthCache();
+      cache[accountId] = { password, expiresAt: Date.now() + AUTH_TTL_MS };
+      writeAuthCache(cache);
+      updateLockAllButton();
+    }
+
+    function clearCachedPassword(accountId) {
+      const cache = readAuthCache();
+      if (accountId in cache) {
+        delete cache[accountId];
+        writeAuthCache(cache);
+      }
+      updateLockAllButton();
+    }
+
+    function resolvePasswordHeaders(accountId) {
+      const acc = latestAccounts.find((a) => a.id === accountId);
+      if (!acc || !acc.has_local_password) return { headers: {}, password: null, prompted: false };
+      const cached = getCachedPassword(accountId);
+      if (cached) return { headers: { "X-Account-Password": cached }, password: cached, prompted: false };
+      const pw = prompt(`Enter the local PostCue password for ${acc.handle} (cached in this tab for 5 min):`);
+      if (pw === null) return null;
+      return { headers: { "X-Account-Password": pw }, password: pw, prompted: true };
+    }
+
+    function handleAuthResult(accountId, authInfo, status) {
+      if (!authInfo || !authInfo.password) return;
+      if (status === 401) {
+        clearCachedPassword(accountId);
+      } else if (authInfo.prompted) {
+        setCachedPassword(accountId, authInfo.password);
+      }
+    }
+
+    function showMessage(text, isError = false) {
+      messageText.textContent = text;
+      const variant = isError === "warn" ? "warn" : (isError ? "error" : "info");
+      messageEl.className = "banner " + variant;
+      messageEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (messageTimer) clearTimeout(messageTimer);
+      if (variant === "info") {
+        messageTimer = setTimeout(() => { messageEl.className = "banner"; }, 6000);
+      }
+    }
+
+    messageClose.addEventListener("click", () => { messageEl.className = "banner"; });
+
+    function placeAddAccountWidget(targetSlot) {
+      if (addAccountWidget.parentElement !== targetSlot) {
+        targetSlot.appendChild(addAccountWidget);
+      }
+      addAccountWidget.hidden = false;
+    }
+
+    function openAddAccountModal() {
+      placeAddAccountWidget(modalFormSlot);
+      accountModal.hidden = false;
+    }
+
+    function closeAddAccountModal() {
+      accountModal.hidden = true;
+    }
+
+    document.getElementById("add-another-account-btn").addEventListener("click", openAddAccountModal);
+    document.getElementById("add-account-table-btn").addEventListener("click", openAddAccountModal);
+    document.getElementById("close-account-modal").addEventListener("click", closeAddAccountModal);
+    accountModal.addEventListener("click", (e) => { if (e.target === accountModal) closeAddAccountModal(); });
+
+    document.getElementById("open-settings-btn").addEventListener("click", () => {
+      settingsModal.hidden = false;
+      fetchSettings(true);
+    });
+    document.getElementById("close-settings-modal").addEventListener("click", () => { settingsModal.hidden = true; });
+    settingsModal.addEventListener("click", (e) => { if (e.target === settingsModal) settingsModal.hidden = true; });
+
+    const hashtagCount = document.getElementById("hashtag-count");
+    const livePreviewCard = document.getElementById("live-preview-card");
+    const previewCardImg = document.getElementById("preview-card-img");
+    const previewCardCaption = document.getElementById("preview-card-caption");
+    const previewHandle = document.getElementById("preview-handle");
+    const previewAvatar = document.getElementById("preview-avatar");
+
+    function updateLivePreview() {
+      const text = captionEl.value;
+      const tags = text.match(/#[A-Za-z0-9_]+/g) || [];
+      hashtagCount.textContent = `${tags.length} / 30 #`;
+      hashtagCount.style.color = tags.length > 30 ? "var(--danger)" : "";
+      captionCount.textContent = `${text.length.toLocaleString()} / 2,200`;
+
+      const selectedOpt = accountSelect.options[accountSelect.selectedIndex];
+      const handle = selectedOpt ? selectedOpt.textContent : "@account";
+      previewHandle.textContent = handle;
+      previewAvatar.textContent = initials(handle);
+      previewCardCaption.textContent = text;
+      const hasImg = previewCardImg.style.display === "block";
+      livePreviewCard.hidden = !text.trim() && !hasImg;
+    }
+
+    captionEl.addEventListener("input", updateLivePreview);
+    accountSelect.addEventListener("change", updateLivePreview);
+
+    function updateFilePreview(file) {
+      if (!file) {
+        filePreview.style.display = "none";
+        filePlaceholder.style.display = "grid";
+        fileLabel.textContent = "Choose a JPEG or drop it here";
+        fileMeta.textContent = "Max 8 MB";
+        return;
+      }
+      fileLabel.textContent = file.name;
+      const isNonJpeg = file.type && !["image/jpeg", "image/jpg"].includes(file.type.toLowerCase());
+      fileMeta.textContent = isNonJpeg
+        ? `${(file.size / 1024).toFixed(1)} KB — Warning: will be auto-converted to JPEG (quality=95, 4:4:4)`
+        : `${(file.size / 1024).toFixed(1)} KB`;
+      fileMeta.style.color = isNonJpeg ? "var(--warn)" : "";
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        filePreview.src = e.target.result;
+        filePreview.style.display = "block";
+        filePlaceholder.style.display = "none";
+        previewCardImg.src = e.target.result;
+        previewCardImg.style.display = "block";
+        updateLivePreview();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    fileInput.addEventListener("change", () => updateFilePreview(fileInput.files[0]));
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", () => dropzone.classList.remove("dragover"));
+
+    async function extractError(response) {
+      try {
+        const data = await response.json();
+        if (typeof data.detail === "string") return data.detail;
+        if (Array.isArray(data.detail)) return data.detail.map((i) => i.msg || JSON.stringify(i)).join("; ");
+        return JSON.stringify(data);
+      } catch {
+        return `HTTP ${response.status} ${response.statusText}`;
+      }
+    }
+
+    function formatTime(iso) {
+      if (!iso) return "-";
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+    }
+
+    function initials(handle) {
+      return ((handle || "?").replace(/^@+/, "")).slice(0, 2).toUpperCase();
+    }
+
+    async function fetchHealth() {
+      try {
+        const res = await fetch("/api/health");
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        modePill.className = "pill " + (data.mock_publish ? "mock" : "live");
+        modePill.innerHTML = `<span class="dot pulse"></span>${data.mock_publish ? "Mock Mode" : "Live"}`;
+      } catch {
+        modePill.className = "pill";
+        modePill.textContent = "Offline";
+      }
+    }
+
+    async function fetchSettings(force = false) {
+      if (!force && !settingsModal.hidden) return;
+      const res = await fetch("/api/settings");
+      if (!res.ok) return;
+      if (!force && !settingsModal.hidden) return;
+      const cfg = await res.json();
+      document.getElementById("setting-mock-publish").checked = Boolean(cfg.mock_publish);
+      document.getElementById("setting-meta-app-id").value = cfg.meta_app_id || "";
+      document.getElementById("setting-public-base-url").value = cfg.public_base_url || "";
+      document.getElementById("setting-redirect-uri").value = cfg.meta_oauth_redirect_uri || "";
+      secretStatus.textContent = cfg.has_meta_app_secret ? "Saved" : "Not set";
+    }
+
+    function syncSelectOptions(selectEl, options) {
+      const nextKey = options.map((o) => `${o.value}\0${o.label}`).join("\n");
+      if (selectEl.dataset.optionsKey === nextKey) return;
+      const prev = selectEl.value;
+      selectEl.innerHTML = "";
+      for (const o of options) {
+        const opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = o.label;
+        selectEl.appendChild(opt);
+      }
+      selectEl.dataset.optionsKey = nextKey;
+      if (prev && options.some((o) => String(o.value) === String(prev))) {
+        selectEl.value = prev;
+      }
+    }
+
+    function renderAccounts(accounts) {
+      latestAccounts = accounts;
+      updateLockAllButton();
+      if (accounts.length === 0) {
+        lockScreenView.hidden = true;
+        onboardingView.hidden = false;
+        workspaceView.hidden = true;
+        if (accountModal.hidden) placeAddAccountWidget(onboardingFormSlot);
+        return;
+      }
+
+      if (needsScreenLock(accounts)) {
+        lockScreenView.hidden = false;
+        onboardingView.hidden = true;
+        workspaceView.hidden = true;
+        syncSelectOptions(
+          unlockAccountSelect,
+          accounts.filter((a) => a.has_local_password).map((a) => ({ value: a.id, label: a.handle })),
+        );
+        return;
+      }
+
+      lockScreenView.hidden = true;
+      onboardingView.hidden = true;
+      workspaceView.hidden = false;
+      accountsCount.textContent = `${accounts.length} account${accounts.length === 1 ? "" : "s"}`;
+
+      syncSelectOptions(
+        accountSelect,
+        accounts.map((a) => ({ value: a.id, label: a.handle })),
+      );
+
+      accountsTbody.innerHTML = "";
+      for (const acc of accounts) {
+        const tr = document.createElement("tr");
+
+        const handleTd = document.createElement("td");
+        const wrap = document.createElement("div");
+        wrap.className = "handle-cell";
+        const av = document.createElement("span");
+        av.className = "avatar";
+        av.textContent = initials(acc.handle);
+        const name = document.createElement("span");
+        name.textContent = acc.handle;
+        const typeBadge = document.createElement("span");
+        typeBadge.className = "badge";
+        typeBadge.textContent = acc.account_type === "PERSONAL_BROWSER" ? "Browser" : "API";
+        wrap.append(av, name, typeBadge);
+        if (acc.has_local_password) {
+          const lockBadge = document.createElement("span");
+          lockBadge.className = "badge badge-SCHEDULED";
+          lockBadge.textContent = "Locked";
+          wrap.appendChild(lockBadge);
+        }
+        handleTd.appendChild(wrap);
+        tr.appendChild(handleTd);
+
+        const expTd = document.createElement("td");
+        expTd.textContent = formatTime(acc.token_expires_at);
+        tr.appendChild(expTd);
+
+        const renewTd = document.createElement("td");
+        if (acc.account_type === "PERSONAL_BROWSER") {
+          renewTd.textContent = "-";
+        } else {
+          const badge = document.createElement("span");
+          badge.className = "badge " + (acc.auto_renew_token ? "badge-PUBLISHED" : "badge-CANCELLED");
+          badge.textContent = acc.auto_renew_token ? "On" : "Off";
+          renewTd.appendChild(badge);
+        }
+        tr.appendChild(renewTd);
+
+        const actionTd = document.createElement("td");
+        actionTd.style.whiteSpace = "nowrap";
+        const group = document.createElement("div");
+        group.style.display = "flex";
+        group.style.gap = "0.4rem";
+
+        if (acc.account_type !== "PERSONAL_BROWSER") {
+          const toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "btn btn-sm";
+          toggleBtn.textContent = acc.auto_renew_token ? "Disable Renew" : "Enable Renew";
+          toggleBtn.addEventListener("click", async () => {
+            const auth = resolvePasswordHeaders(acc.id);
+            if (auth === null) return;
+            try {
+              const res = await fetch(`/api/accounts/${encodeURIComponent(acc.id)}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json", ...auth.headers },
+                body: JSON.stringify({ auto_renew_token: !acc.auto_renew_token }),
+              });
+              handleAuthResult(acc.id, auth, res.status);
+              if (!res.ok) throw new Error(await extractError(res));
+              await fetchAccounts();
+            } catch (err) {
+              showMessage(`Update failed: ${err.message}`, true);
+            }
+          });
+          group.appendChild(toggleBtn);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async () => {
+          if (!confirm(`Delete account ${acc.handle}?`)) return;
+          const auth = resolvePasswordHeaders(acc.id);
+          if (auth === null) return;
+          try {
+            const res = await fetch(`/api/accounts/${encodeURIComponent(acc.id)}`, {
+              method: "DELETE",
+              headers: auth.headers,
+            });
+            handleAuthResult(acc.id, auth, res.status);
+            if (!res.ok) throw new Error(await extractError(res));
+            clearCachedPassword(acc.id);
+            showMessage(`Deleted ${acc.handle}.`);
+            await fetchAccounts();
+          } catch (err) {
+            showMessage(`Delete failed: ${err.message}`, true);
+          }
+        });
+        group.appendChild(delBtn);
+        if (acc.has_local_password && getCachedPassword(acc.id)) {
+          const lockBtn = document.createElement("button");
+          lockBtn.type = "button";
+          lockBtn.className = "btn btn-sm";
+          lockBtn.textContent = "Lock";
+          lockBtn.addEventListener("click", () => {
+            clearCachedPassword(acc.id);
+            showMessage(`Locked ${acc.handle} for this session.`);
+            fetchAccounts();
+          });
+          group.appendChild(lockBtn);
+        }
+        actionTd.appendChild(group);
+        tr.appendChild(actionTd);
+        accountsTbody.appendChild(tr);
+      }
+    }
+
+    async function fetchAccounts() {
+      const res = await fetch("/api/accounts");
+      if (!res.ok) throw new Error(`Failed to load accounts: ${await extractError(res)}`);
+      renderAccounts(await res.json());
+    }
+
+    const existingMediaSelect = document.getElementById("existing-media-select");
+    const templateChipsEl = document.getElementById("template-chips");
+    const postSearchEl = document.getElementById("post-search");
+    const postsListWrap = document.getElementById("posts-list-wrap");
+    const postsCalendarWrap = document.getElementById("posts-calendar-wrap");
+    const editPostModal = document.getElementById("edit-post-modal");
+    const historyModal = document.getElementById("history-modal");
+    const historyBody = document.getElementById("history-body");
+    let calendarMonthOffset = 0;
+
+    document.getElementById("close-edit-modal").addEventListener("click", () => { editPostModal.hidden = true; });
+    editPostModal.addEventListener("click", (e) => { if (e.target === editPostModal) editPostModal.hidden = true; });
+    document.getElementById("close-history-modal").addEventListener("click", () => { historyModal.hidden = true; });
+    historyModal.addEventListener("click", (e) => { if (e.target === historyModal) historyModal.hidden = true; });
+
+    function toLocalInputValue(date) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const now = new Date();
+        const preset = btn.dataset.preset;
+        if (preset === "10m") now.setMinutes(now.getMinutes() + 10);
+        else if (preset === "tonight") now.setHours(19, 0, 0, 0);
+        else if (preset === "tomorrow") { now.setDate(now.getDate() + 1); now.setHours(9, 0, 0, 0); }
+        else if (preset === "monday") {
+          const days = (8 - now.getDay()) % 7 || 7;
+          now.setDate(now.getDate() + days);
+          now.setHours(10, 0, 0, 0);
+        }
+        document.getElementById("post-scheduled-at").value = toLocalInputValue(now);
+      });
+    });
+
+    async function fetchMediaLibrary() {
+      const res = await fetch("/api/media");
+      if (!res.ok) return;
+      const items = await res.json();
+      syncSelectOptions(existingMediaSelect, [
+        { value: "", label: items.length ? "Or reuse an uploaded image…" : "No saved images yet" },
+        ...items.map((item) => ({ value: item.id, label: `${item.filename} (${item.width}x${item.height})` })),
+      ]);
+    }
+
+    async function fetchTemplates() {
+      const res = await fetch("/api/templates");
+      if (!res.ok) return;
+      const templates = await res.json();
+      const nextKey = templates.map((t) => `${t.id}\0${t.name}\0${t.content}`).join("\n");
+      if (templateChipsEl.dataset.templatesKey === nextKey) return;
+      templateChipsEl.dataset.templatesKey = nextKey;
+      templateChipsEl.querySelectorAll(".tmpl-chip").forEach((el) => el.remove());
+      const saveBtn = document.getElementById("save-template-btn");
+      for (const tmpl of templates) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip tmpl-chip";
+        chip.textContent = tmpl.name;
+        chip.title = tmpl.content;
+        chip.addEventListener("click", () => {
+          const sep = captionEl.value && !captionEl.value.endsWith(" ") && !captionEl.value.endsWith("\n") ? "\n" : "";
+          captionEl.value = (captionEl.value + sep + tmpl.content).slice(0, 2200);
+          captionCount.textContent = `${captionEl.value.length.toLocaleString()} / 2,200`;
+        });
+        chip.addEventListener("contextmenu", async (e) => {
+          e.preventDefault();
+          if (!confirm(`Delete template "${tmpl.name}"?`)) return;
+          const del = await fetch(`/api/templates/${encodeURIComponent(tmpl.id)}`, { method: "DELETE" });
+          if (del.ok) fetchTemplates();
+        });
+        templateChipsEl.insertBefore(chip, saveBtn);
+      }
+    }
+
+    document.getElementById("save-template-btn").addEventListener("click", async () => {
+      const content = captionEl.value.trim();
+      if (!content) return showMessage("Type a caption or hashtag set first to save as a template.", true);
+      const name = prompt("Template name (e.g. Launch hashtags):");
+      if (!name || !name.trim()) return;
+      const res = await fetch("/api/templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), content }),
+      });
+      if (!res.ok) return showMessage(`Save template failed: ${await extractError(res)}`, true);
+      showMessage(`Saved template "${name.trim()}". Right-click a chip to delete.`);
+      await fetchTemplates();
+    });
+
+    async function postAction(url, method, accountId, successMsg, body = null) {
+      const auth = resolvePasswordHeaders(accountId);
+      if (auth === null) return;
+      try {
+        const opts = { method, headers: { ...auth.headers } };
+        if (body !== null) {
+          opts.headers["Content-Type"] = "application/json";
+          opts.body = JSON.stringify(body);
+        }
+        const res = await fetch(url, opts);
+        handleAuthResult(accountId, auth, res.status);
+        if (!res.ok) throw new Error(await extractError(res));
+        showMessage(successMsg);
+        await fetchPosts();
+      } catch (err) {
+        showMessage(`Action failed: ${err.message}`, true);
+      }
+    }
+
+    async function openHistory(postId) {
+      try {
+        const res = await fetch(`/api/posts/${encodeURIComponent(postId)}`);
+        if (!res.ok) throw new Error(await extractError(res));
+        const detail = await res.json();
+        historyBody.innerHTML = "";
+        if (!detail.attempts || !detail.attempts.length) {
+          historyBody.innerHTML = '<div class="empty-state">No publish attempts recorded yet.</div>';
+        } else {
+          for (const att of detail.attempts) {
+            const box = document.createElement("div");
+            box.style.marginBottom = "0.75rem";
+            const head = document.createElement("div");
+            head.style.display = "flex";
+            head.style.justifyContent = "space-between";
+            head.innerHTML = `<strong>Attempt #${att.attempt_number} (${att.publisher_type})</strong><span class="badge badge-${att.status}">${att.status}</span>`;
+            const pre = document.createElement("pre");
+            pre.className = "json-box";
+            try { pre.textContent = JSON.stringify(JSON.parse(att.response_payload), null, 2); }
+            catch { pre.textContent = att.response_payload; }
+            box.append(head, pre);
+            historyBody.appendChild(box);
+          }
+        }
+        historyModal.hidden = false;
+      } catch (err) {
+        showMessage(`Could not load history: ${err.message}`, true);
+      }
+    }
+
+    function openEditPost(post) {
+      document.getElementById("edit-post-id").value = post.id;
+      document.getElementById("edit-post-account-id").value = post.account_id;
+      document.getElementById("edit-post-caption").value = post.caption || "";
+      document.getElementById("edit-post-time").value = post.scheduled_at ? toLocalInputValue(new Date(post.scheduled_at)) : "";
+      editPostModal.hidden = false;
+    }
+
+    document.getElementById("edit-post-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const postId = document.getElementById("edit-post-id").value;
+      const accountId = document.getElementById("edit-post-account-id").value;
+      const caption = document.getElementById("edit-post-caption").value;
+      const scheduledAt = document.getElementById("edit-post-time").value;
+      const payload = { caption, user_timezone: detectedTimezone };
+      if (scheduledAt) payload.scheduled_at = scheduledAt;
+      await postAction(`/api/posts/${encodeURIComponent(postId)}`, "PATCH", accountId, "Post updated.", payload);
+      editPostModal.hidden = true;
+    });
+
+    function updateKpis() {
+      const scheduled = latestPosts.filter((p) => p.status === "SCHEDULED").length;
+      const drafts = latestPosts.filter((p) => p.status === "DRAFT").length;
+      const published = latestPosts.filter((p) => p.status === "PUBLISHED").length;
+      const failed = latestPosts.filter((p) => p.status === "FAILED_RETRYABLE" || p.status === "FAILED_TERMINAL").length;
+      document.getElementById("kpi-scheduled").textContent = scheduled;
+      document.getElementById("kpi-drafts").textContent = drafts;
+      document.getElementById("kpi-published").textContent = published;
+      document.getElementById("kpi-failed").textContent = failed;
+      document.getElementById("side-scheduled").textContent = scheduled;
+      document.getElementById("side-drafts").textContent = drafts;
+      document.getElementById("side-published").textContent = published;
+      document.getElementById("side-failed").textContent = failed;
+    }
+
+    const pageScheduleEl = document.getElementById("page-schedule");
+    const pageAdminEl = document.getElementById("page-admin");
+    const navScheduleBtn = document.getElementById("nav-schedule-btn");
+    const navAdminBtn = document.getElementById("nav-admin-btn");
+
+    function setActivePage(page) {
+      const isAdmin = page === "admin";
+      pageScheduleEl.hidden = isAdmin;
+      pageAdminEl.hidden = !isAdmin;
+      navScheduleBtn.classList.toggle("active", !isAdmin);
+      navAdminBtn.classList.toggle("active", isAdmin);
+      if (window.location.hash !== `#${page}`) {
+        history.replaceState(null, "", `#${page}`);
+      }
+      if (isAdmin && !postsCalendarWrap.hidden) renderCalendar();
+    }
+
+    navScheduleBtn.addEventListener("click", () => setActivePage("schedule"));
+    navAdminBtn.addEventListener("click", () => setActivePage("admin"));
+    window.addEventListener("hashchange", () => {
+      setActivePage(window.location.hash === "#admin" ? "admin" : "schedule");
+    });
+    setActivePage(window.location.hash === "#admin" ? "admin" : "schedule");
+
+    function renderCalendar() {
+      const grid = document.getElementById("cal-grid");
+      grid.innerHTML = "";
+      const ref = new Date();
+      ref.setDate(1);
+      ref.setMonth(ref.getMonth() + calendarMonthOffset);
+      const year = ref.getFullYear();
+      const month = ref.getMonth();
+      document.getElementById("cal-month-label").textContent = ref.toLocaleString(undefined, { month: "long", year: "numeric" });
+
+      for (const d of ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]) {
+        const hd = document.createElement("div");
+        hd.className = "cal-head";
+        hd.textContent = d;
+        grid.appendChild(hd);
+      }
+
+      const firstDay = new Date(year, month, 1).getDay();
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      for (let i = 0; i < firstDay; i++) {
+        const empty = document.createElement("div");
+        empty.className = "cal-cell empty";
+        grid.appendChild(empty);
+      }
+      for (let day = 1; day <= daysInMonth; day++) {
+        const cell = document.createElement("div");
+        cell.className = "cal-cell";
+        const num = document.createElement("div");
+        num.className = "cal-day";
+        num.textContent = String(day);
+        cell.appendChild(num);
+
+        const dayPosts = latestPosts.filter((p) => {
+          if (!p.scheduled_at) return false;
+          const dt = new Date(p.scheduled_at);
+          return dt.getFullYear() === year && dt.getMonth() === month && dt.getDate() === day;
+        });
+        for (const p of dayPosts) {
+          const item = document.createElement("span");
+          item.className = `cal-item ${p.status}`;
+          item.textContent = p.caption || p.status;
+          item.title = `${p.status} — ${formatTime(p.scheduled_at)}`;
+          cell.appendChild(item);
+        }
+        grid.appendChild(cell);
+      }
+    }
+
+    document.getElementById("view-list-btn").addEventListener("click", () => {
+      postsListWrap.hidden = false;
+      postsCalendarWrap.hidden = true;
+      document.getElementById("view-list-btn").classList.add("active");
+      document.getElementById("view-cal-btn").classList.remove("active");
+    });
+    document.getElementById("view-cal-btn").addEventListener("click", () => {
+      postsListWrap.hidden = true;
+      postsCalendarWrap.hidden = false;
+      document.getElementById("view-cal-btn").classList.add("active");
+      document.getElementById("view-list-btn").classList.remove("active");
+      renderCalendar();
+    });
+    document.getElementById("cal-prev-btn").addEventListener("click", () => { calendarMonthOffset--; renderCalendar(); });
+    document.getElementById("cal-next-btn").addEventListener("click", () => { calendarMonthOffset++; renderCalendar(); });
+    postSearchEl.addEventListener("input", renderPosts);
+
+    function renderPosts() {
+      updateKpis();
+      const query = postSearchEl.value.trim().toLowerCase();
+      const filtered = latestPosts.filter((p) => {
+        if (activeFilter === "FAILED") {
+          if (p.status !== "FAILED_RETRYABLE" && p.status !== "FAILED_TERMINAL") return false;
+        } else if (activeFilter && p.status !== activeFilter) {
+          return false;
+        }
+        if (query && !(p.caption || "").toLowerCase().includes(query)) return false;
+        return true;
+      });
+      postsTbody.innerHTML = "";
+      if (!filtered.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.className = "empty-state";
+        td.textContent = (activeFilter || query) ? "No matching posts." : "No posts scheduled yet.";
+        tr.appendChild(td);
+        postsTbody.appendChild(tr);
+        return;
+      }
+
+      for (const post of filtered) {
+        const tr = document.createElement("tr");
+
+        const statusTd = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = `badge badge-${post.status}`;
+        badge.textContent = post.status;
+        statusTd.appendChild(badge);
+        tr.appendChild(statusTd);
+
+        const capTd = document.createElement("td");
+        const t = post.caption || "";
+        capTd.textContent = t.length > 60 ? t.slice(0, 60) + "…" : (t || "-");
+        tr.appendChild(capTd);
+
+        const timeTd = document.createElement("td");
+        timeTd.textContent = formatTime(post.scheduled_at);
+        timeTd.style.whiteSpace = "nowrap";
+        tr.appendChild(timeTd);
+
+        const mediaTd = document.createElement("td");
+        if (post.ig_media_id) {
+          const code = document.createElement("span");
+          code.className = "mono";
+          code.textContent = post.ig_media_id;
+          mediaTd.appendChild(code);
+        } else {
+          mediaTd.textContent = "-";
+        }
+        tr.appendChild(mediaTd);
+
+        const errTd = document.createElement("td");
+        if (post.last_error) {
+          errTd.className = "error-text";
+          errTd.textContent = post.last_error;
+        } else {
+          errTd.textContent = "-";
+        }
+        tr.appendChild(errTd);
+
+        const actTd = document.createElement("td");
+        const group = document.createElement("div");
+        group.style.display = "flex";
+        group.style.gap = "0.3rem";
+        group.style.flexWrap = "wrap";
+
+        if (post.status === "DRAFT" || post.status === "SCHEDULED") {
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "btn btn-sm";
+          editBtn.textContent = "Edit";
+          editBtn.addEventListener("click", () => openEditPost(post));
+          group.appendChild(editBtn);
+
+          const pubNowBtn = document.createElement("button");
+          pubNowBtn.type = "button";
+          pubNowBtn.className = "btn btn-sm btn-primary";
+          pubNowBtn.textContent = "Publish Now";
+          pubNowBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/publish-now`, "POST", post.account_id, "Post publish triggered."));
+          group.appendChild(pubNowBtn);
+        }
+        if (post.status === "FAILED_RETRYABLE" || post.status === "FAILED_TERMINAL") {
+          const retryBtn = document.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.className = "btn btn-sm";
+          retryBtn.textContent = "Retry";
+          retryBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/retry`, "POST", post.account_id, "Post queued for retry."));
+          group.appendChild(retryBtn);
+        }
+        if (post.status === "SCHEDULED") {
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "btn btn-sm btn-danger";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/cancel`, "POST", post.account_id, "Post cancelled."));
+          group.appendChild(cancelBtn);
+        }
+
+        const dupBtn = document.createElement("button");
+        dupBtn.type = "button";
+        dupBtn.className = "btn btn-sm";
+        dupBtn.textContent = "Duplicate";
+        dupBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/duplicate`, "POST", post.account_id, "Duplicated as draft."));
+        group.appendChild(dupBtn);
+
+        const histBtn = document.createElement("button");
+        histBtn.type = "button";
+        histBtn.className = "btn btn-sm";
+        histBtn.textContent = "History";
+        histBtn.addEventListener("click", () => openHistory(post.id));
+        group.appendChild(histBtn);
+
+        actTd.appendChild(group);
+        tr.appendChild(actTd);
+
+        postsTbody.appendChild(tr);
+      }
+      if (!postsCalendarWrap.hidden) renderCalendar();
+    }
+
+    async function fetchPosts() {
+      const res = await fetch("/api/posts");
+      if (!res.ok) throw new Error(`Failed to load posts: ${await extractError(res)}`);
+      latestPosts = await res.json();
+      renderPosts();
+    }
+
+    document.getElementById("status-filters").addEventListener("click", (e) => {
+      const btn = e.target.closest(".filter-btn");
+      if (!btn) return;
+      document.querySelectorAll("#status-filters .filter-btn").forEach((el) => el.classList.remove("active"));
+      btn.classList.add("active");
+      activeFilter = btn.dataset.filter || "";
+      renderPosts();
+    });
+
+    async function refreshAll() {
+      try {
+        await Promise.all([fetchHealth(), fetchSettings(), fetchAccounts(), fetchPosts(), fetchMediaLibrary(), fetchTemplates()]);
+      } catch (err) {
+        showMessage(err.message, true);
+      }
+    }
+
+    document.getElementById("browser-login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const handleHint = document.getElementById("browser-handle-hint").value.trim();
+      const localPassword = document.getElementById("browser-local-password").value;
+      browserLoginBtn.disabled = true;
+      browserLoginBtn.textContent = "Waiting for Instagram login…";
+      try {
+        const res = await fetch("/api/accounts/browser/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            handle_hint: handleHint || null,
+            local_password: localPassword || null,
+          }),
+        });
+        if (!res.ok) throw new Error(await extractError(res));
+        const acc = await res.json();
+        document.getElementById("browser-login-form").reset();
+        closeAddAccountModal();
+        await fetchAccounts();
+        showMessage(`Connected ${acc.handle}.`);
+      } catch (err) {
+        showMessage(`Login failed: ${err.message}`, true);
+      } finally {
+        browserLoginBtn.disabled = false;
+        browserLoginBtn.textContent = "Add Instagram Account";
+      }
+    });
+
+    document.getElementById("browser-session-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const handle = document.getElementById("session-handle").value.trim();
+      const storageStateJson = document.getElementById("session-json").value.trim();
+      const localPassword = document.getElementById("session-local-password").value;
+      try {
+        const res = await fetch("/api/accounts/browser/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            handle,
+            storage_state_json: storageStateJson,
+            local_password: localPassword || null,
+          }),
+        });
+        if (!res.ok) throw new Error(await extractError(res));
+        const acc = await res.json();
+        document.getElementById("browser-session-form").reset();
+        closeAddAccountModal();
+        await fetchAccounts();
+        showMessage(`Imported session for ${acc.handle}.`);
+      } catch (err) {
+        showMessage(`Session import failed: ${err.message}`, true);
+      }
+    });
+
+    document.getElementById("oauth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const days = Number(document.getElementById("token-days").value || 60);
+      const autoRenew = document.getElementById("auto-renew").checked;
+      try {
+        const cfgRes = await fetch("/api/settings");
+        if (cfgRes.ok) {
+          const cfg = await cfgRes.json();
+          if (!cfg.mock_publish && (!cfg.meta_app_id || !cfg.has_meta_app_secret)) {
+            closeAddAccountModal();
+            settingsModal.hidden = false;
+            showMessage("Enter your Meta App ID & Secret in Settings, or turn on Mock Mode.", true);
+            return;
+          }
+        }
+      } catch {}
+      const params = new URLSearchParams({
+        token_validity_days: String(Math.min(60, Math.max(1, days))),
+        auto_renew_token: String(autoRenew),
+      });
+      window.location.href = `/api/accounts/oauth/start?${params.toString()}`;
+    });
+
+    document.getElementById("account-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const handle = document.getElementById("account-handle").value.trim();
+      const igUserId = document.getElementById("account-ig-user-id").value.trim();
+      const localPassword = document.getElementById("account-local-password").value;
+      try {
+        const res = await fetch("/api/accounts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            handle,
+            ig_user_id: igUserId || null,
+            local_password: localPassword || null,
+          }),
+        });
+        if (!res.ok) throw new Error(await extractError(res));
+        document.getElementById("account-form").reset();
+        closeAddAccountModal();
+        await fetchAccounts();
+        showMessage("Account added.");
+      } catch (err) {
+        showMessage(`Add account failed: ${err.message}`, true);
+      }
+    });
+
+    document.getElementById("settings-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {
+        mock_publish: document.getElementById("setting-mock-publish").checked,
+        meta_app_id: document.getElementById("setting-meta-app-id").value.trim(),
+        public_base_url: document.getElementById("setting-public-base-url").value.trim(),
+        meta_oauth_redirect_uri: document.getElementById("setting-redirect-uri").value.trim(),
+      };
+      const secretInput = document.getElementById("setting-meta-app-secret");
+      if (secretInput.value.trim()) body.meta_app_secret = secretInput.value.trim();
+      try {
+        const res = await fetch("/api/settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error(await extractError(res));
+        secretInput.value = "";
+        settingsModal.hidden = true;
+        try { sessionStorage.removeItem(AUTH_CACHE_KEY); } catch {}
+        await refreshAll();
+        showMessage(`Settings saved (${body.mock_publish ? "Mock" : "Live"} workspace active).`);
+      } catch (err) {
+        showMessage(`Save settings failed: ${err.message}`, true);
+      }
+    });
+
+    async function submitPostWithStatus(targetStatus) {
+      const accountId = accountSelect.value;
+      const file = fileInput.files[0];
+      const existingMediaId = existingMediaSelect.value;
+      const caption = captionEl.value;
+      const scheduledAt = document.getElementById("post-scheduled-at").value;
+      if (!accountId) return showMessage("Select an account first.", true);
+      if (!file && !existingMediaId) return showMessage("Select an image (JPEG, PNG, or WebP) or pick saved media.", true);
+      if (!scheduledAt) return showMessage("Pick a scheduled date and time.", true);
+      const auth = resolvePasswordHeaders(accountId);
+      if (auth === null) return;
+      try {
+        let mediaAssetId = existingMediaId;
+        let mediaWarning = null;
+        if (!mediaAssetId) {
+          const formData = new FormData();
+          formData.append("file", file);
+          const mediaRes = await fetch("/api/media", { method: "POST", body: formData });
+          if (!mediaRes.ok) throw new Error(`Media upload failed: ${await extractError(mediaRes)}`);
+          const mediaData = await mediaRes.json();
+          mediaAssetId = mediaData.id ?? mediaData.media_asset_id;
+          mediaWarning = mediaData.warning || null;
+        }
+
+        const postRes = await fetch("/api/posts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...auth.headers },
+          body: JSON.stringify({
+            account_id: accountId,
+            media_asset_id: mediaAssetId,
+            caption,
+            scheduled_at: scheduledAt,
+            user_timezone: detectedTimezone,
+            status: targetStatus,
+          }),
+        });
+        handleAuthResult(accountId, auth, postRes.status);
+        if (!postRes.ok) throw new Error(`Save failed: ${await extractError(postRes)}`);
+        document.getElementById("post-form").reset();
+        updateFilePreview(null);
+        captionCount.textContent = "0 / 2,200";
+        await Promise.all([fetchPosts(), fetchMediaLibrary()]);
+        const baseMsg = targetStatus === "DRAFT" ? "Saved as draft." : "Post scheduled successfully.";
+        if (mediaWarning) {
+          showMessage(`${baseMsg} Warning: ${mediaWarning}`, "warn");
+        } else {
+          showMessage(baseMsg);
+        }
+      } catch (err) {
+        showMessage(err.message, true);
+      }
+    }
+
+    document.getElementById("post-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitPostWithStatus("SCHEDULED");
+    });
+    document.getElementById("save-draft-btn").addEventListener("click", () => submitPostWithStatus("DRAFT"));
+    captionEl.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        submitPostWithStatus("SCHEDULED");
+      }
+    });
+
+    document.getElementById("refresh-btn").addEventListener("click", refreshAll);
+
+    const qp = new URLSearchParams(window.location.search);
+    if (qp.get("oauth") === "success") showMessage(`Connected ${qp.get("handle") || "Instagram account"}.`);
+    else if (qp.get("oauth") === "error") showMessage(qp.get("message") || "Instagram login failed.", true);
+
+    refreshAll();
+    setInterval(refreshAll, 5000);
+  </script>
+</body>
+</html>
