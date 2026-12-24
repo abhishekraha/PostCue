@@ -39,3 +39,27 @@ async def test_root_serves_minimal_html_ui(tmp_path):
     assert "addAccountWidget.parentElement !== targetSlot" in body
     assert "if (!force && !settingsModal.hidden) return;" in body
     assert "syncSelectOptions(" in body
+    # Comment inbox UI, per-post auto-reply controls, and polling-safe drafts/focus.
+    assert "/api/comments" in body
+    assert 'id="nav-comments-btn"' in body
+    assert 'id="nav-comments-badge"' in body
+    assert 'id="page-comments"' in body
+    assert 'data-comment-filter="unanswered"' in body
+    assert 'data-comment-filter="all"' in body
+    assert 'data-comment-filter="unread"' in body
+    assert 'id="post-auto-reply-mode"' in body
+    assert 'id="edit-auto-reply-mode"' in body
+    assert "instagram_business_manage_comments" in body
+    assert "const commentDrafts = {};" in body
+    assert "commentsListEl.contains(activeEl)" in body
+    assert "if (!force && key === commentsRenderKey) return;" in body
+    assert "function renderComments(" in body
+    # Dev Instagram simulator page for interactive Developer Mode testing.
+    assert 'id="nav-dev-ig-btn"' in body
+    assert 'id="page-dev-ig"' in body
+    assert "/api/dev/instagram/posts" in body
+    assert "function renderDevInstagram(" in body
+    assert "function addDevInstagramComment(" in body
+    assert "function replyFromDevInstagram(" in body
+    assert "devIgListEl.contains(activeEl)" in body
+    assert "const devIgReplyDrafts = {};" in body
