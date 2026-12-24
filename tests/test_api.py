@@ -133,6 +133,49 @@ async def test_media_upload_rejects_non_jpeg_corrupt_and_oversize(tmp_path: Path
 
 
 @pytest.mark.asyncio
+async def test_media_upload_converts_png_and_webp_to_high_quality_jpeg(tmp_path: Path):
+    settings = _make_test_settings(tmp_path, max_upload_bytes=100_000)
+    app = create_app(settings)
+
+    png_buf = BytesIO()
+    Image.new("RGBA", (64, 48), (120, 180, 240, 128)).save(png_buf, format="PNG")
+    png_bytes = png_buf.getvalue()
+
+    webp_buf = BytesIO()
+    Image.new("RGB", (80, 60), (200, 100, 50)).save(webp_buf, format="WEBP")
+    webp_bytes = webp_buf.getvalue()
+
+    jpeg_bytes = _make_jpeg_bytes(40, 30)
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            png_res = await client.post("/api/media", files={"file": ("shot.png", png_bytes, "image/png")})
+            assert png_res.status_code == 201
+            png_asset = png_res.json()
+            assert png_asset["mime_type"] == "image/jpeg"
+            assert (png_asset["width"], png_asset["height"]) == (64, 48)
+            assert png_asset["warning"] and "Converted PNG to JPEG" in png_asset["warning"]
+            served_png = await client.get(png_asset["preview_url"])
+            assert served_png.status_code == 200
+            with Image.open(BytesIO(served_png.content)) as converted:
+                assert converted.format == "JPEG"
+                assert converted.mode == "RGB"
+
+            webp_res = await client.post("/api/media", files={"file": ("pic.webp", webp_bytes, "image/webp")})
+            assert webp_res.status_code == 201
+            webp_asset = webp_res.json()
+            assert webp_asset["mime_type"] == "image/jpeg"
+            assert (webp_asset["width"], webp_asset["height"]) == (80, 60)
+            assert webp_asset["warning"] and "Converted WEBP to JPEG" in webp_asset["warning"]
+
+            jpg_res = await client.post("/api/media", files={"file": ("orig.jpg", jpeg_bytes, "image/jpeg")})
+            assert jpg_res.status_code == 201
+            assert jpg_res.json()["warning"] is None
+            served_jpg = await client.get(jpg_res.json()["preview_url"])
+            assert served_jpg.content == jpeg_bytes
+
+
+@pytest.mark.asyncio
 async def test_post_lifecycle_and_delete_account_conflict(tmp_path: Path):
     app = create_app(_make_test_settings(tmp_path))
     async with app.router.lifespan_context(app):

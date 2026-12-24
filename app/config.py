@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./data/postcue.db"
     data_dir: Path = Path("./data")
     media_dir: Path = Path("./data/media")
+    log_file: Path | None = None
     max_upload_bytes: int = 8 * 1024 * 1024
 
     mock_publish: bool = True
@@ -45,7 +46,38 @@ def get_settings() -> Settings:
     return Settings()
 
 
+def get_log_file(settings: Settings) -> Path:
+    """Return the configured log file path, defaulting under `<data_dir>/logs/`."""
+    return settings.log_file if settings.log_file is not None else settings.data_dir / "logs" / "postcue.log"
+
+
+def get_workspace_mode_file(settings: Settings) -> Path:
+    """Return the JSON file storing the active workspace mode (live vs mock)."""
+    return settings.data_dir / "workspace_mode.json"
+
+
+def get_workspace_database_url(settings: Settings, *, is_mock: bool) -> str:
+    """Return the SQLite URL for either the live or mock workspace."""
+    if not is_mock:
+        return settings.database_url
+    prefix = "sqlite+aiosqlite:///"
+    if settings.database_url.startswith(prefix):
+        raw_path = Path(settings.database_url[len(prefix) :])
+        mock_path = raw_path.with_name(f"{raw_path.stem}_mock{raw_path.suffix or '.db'}")
+        return f"{prefix}{mock_path.as_posix()}"
+    return f"{settings.database_url}_mock"
+
+
+def get_workspace_media_dir(settings: Settings, *, is_mock: bool) -> Path:
+    """Return the media directory for either the live or mock workspace."""
+    if not is_mock:
+        return settings.media_dir
+    return settings.media_dir.with_name(f"{settings.media_dir.name}_mock")
+
+
 def ensure_data_dirs(settings: Settings) -> None:
     """Create runtime data and media directories if they do not exist."""
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     settings.media_dir.mkdir(parents=True, exist_ok=True)
+    get_workspace_media_dir(settings, is_mock=True).mkdir(parents=True, exist_ok=True)
+    get_log_file(settings).parent.mkdir(parents=True, exist_ok=True)

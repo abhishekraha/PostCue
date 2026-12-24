@@ -9,8 +9,9 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from app.config import Settings, ensure_data_dirs, get_settings
+from app.config import Settings, ensure_data_dirs, get_log_file, get_settings
 from app.db import create_db_engine, create_session_maker, run_migrations
+from app.logging_config import configure_file_logging
 from app.models import AccountType, PostStatus, PublishAttempt, ScheduledPost, SocialAccount, utcnow
 from app.oauth import (
     InstagramOAuthClient,
@@ -255,6 +256,14 @@ async def process_claimed_post(
                 now_utc=finished_at,
             )
             await session.commit()
+        logger.info(
+            "PUBLISHED post_id=%s ig_user_id=%s attempt=%d publisher=%s ig_media_id=%s",
+            post_id,
+            ig_user_id,
+            attempt_number,
+            active_publisher.publisher_type,
+            published.media_id,
+        )
 
     except TransientPublishError as exc:
         new_retry_count = attempt_number
@@ -265,6 +274,15 @@ async def process_claimed_post(
             new_status = PostStatus.FAILED_RETRYABLE.value
             backoff = _compute_backoff_seconds(settings.worker_base_backoff_seconds, new_retry_count)
             next_retry_at = now_utc + timedelta(seconds=backoff)
+
+        logger.warning(
+            "PUBLISH_FAILURE post_id=%s attempt=%d status=%s retry_at=%s error=%s",
+            post_id,
+            new_retry_count,
+            new_status,
+            next_retry_at.isoformat() if next_retry_at else "none",
+            exc,
+        )
 
         async with session_maker() as session:
             await session.execute(
@@ -411,24 +429,31 @@ async def run_worker_loop(
     settings: Settings,
     stop_event: asyncio.Event,
     oauth_client: InstagramOAuthClient | None = None,
+    app_state: object | None = None,
 ) -> None:
     """Continuously poll for due posts and expiring tokens until `stop_event` is set."""
     interval = max(1, settings.worker_poll_interval_seconds)
-    token_client = oauth_client or InstagramOAuthClient(settings)
     logger.info("PostCue worker started (poll interval=%ss, mock=%s)", interval, settings.mock_publish)
     while not stop_event.is_set():
+        active_session_maker = getattr(app_state, "session_maker", session_maker) if app_state else session_maker
+        active_publisher = getattr(app_state, "publisher", publisher) if app_state else publisher
+        active_browser = getattr(app_state, "browser_publisher", None) if app_state else None
+        active_storage = getattr(app_state, "storage", None) if app_state else None
+        active_oauth = getattr(app_state, "oauth_client", oauth_client) if app_state else (oauth_client or InstagramOAuthClient(settings))
         try:
             refreshed = await refresh_expiring_tokens(
-                session_maker,
-                oauth_client=token_client,
+                active_session_maker,
+                oauth_client=active_oauth,
                 cipher=cipher,
                 settings=settings,
             )
             if refreshed:
                 logger.info("Auto-renewed %d Instagram access token(s)", refreshed)
             count = await run_once(
-                session_maker,
-                publisher=publisher,
+                active_session_maker,
+                publisher=active_publisher,
+                browser_publisher=active_browser,
+                storage=active_storage,
                 cipher=cipher,
                 settings=settings,
             )
@@ -448,6 +473,7 @@ async def _run_standalone() -> None:
     settings = get_settings()
     cipher = TokenCipher(settings.fernet_key)
     ensure_data_dirs(settings)
+    configure_file_logging(get_log_file(settings))
     run_migrations(settings.database_url)
     engine = create_db_engine(settings.database_url)
     session_maker = create_session_maker(engine)

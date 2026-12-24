@@ -82,3 +82,33 @@ async def test_settings_api_encrypts_secret_hot_reloads_and_persists(tmp_path: P
             assert reloaded["meta_app_id"] == "1234567890"
             assert reloaded["has_meta_app_secret"] is True
             assert reloaded["public_base_url"] == "https://example.com"
+
+
+@pytest.mark.asyncio
+async def test_mock_and_live_workspaces_are_isolated_databases(tmp_path: Path):
+    fernet_key = generate_fernet_key()
+    settings = _make_settings(tmp_path, fernet_key)
+    settings.mock_publish = False
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # Live workspace starts empty; create real account.
+            assert (await client.get("/api/accounts")).json() == []
+            live_acc = (await client.post("/api/accounts", json={"handle": "@real_brand"})).json()
+            assert live_acc["handle"] == "@real_brand"
+
+            # Switch to Mock workspace -> must NOT see live account.
+            await client.patch("/api/settings", json={"mock_publish": True})
+            assert (await client.get("/api/accounts")).json() == []
+            mock_acc = (await client.post("/api/accounts", json={"handle": "@sandbox_demo"})).json()
+            assert mock_acc["handle"] == "@sandbox_demo"
+
+            # Switch back to Live -> must ONLY see real account.
+            await client.patch("/api/settings", json={"mock_publish": False})
+            live_list = (await client.get("/api/accounts")).json()
+            assert [a["handle"] for a in live_list] == ["@real_brand"]
+
+    # Confirm both separate DB files exist on disk.
+    assert (tmp_path / "data" / "settings.db").exists()
+    assert (tmp_path / "data" / "settings_mock.db").exists()

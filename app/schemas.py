@@ -108,6 +108,7 @@ class MediaAssetResponse(BaseModel):
     width: int
     height: int
     created_at: datetime
+    warning: str | None = None
 
 
 class PostCreate(BaseModel):

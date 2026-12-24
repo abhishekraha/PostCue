@@ -3,7 +3,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import shutil
 import sys
+from datetime import datetime
+from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 
 _MISSING_KEY_HELP = (
@@ -51,6 +54,103 @@ class TokenCipher:
 def generate_fernet_key() -> str:
     """Return a newly generated URL-safe base64-encoded Fernet key."""
     return Fernet.generate_key().decode("utf-8")
+
+
+def ensure_env_fernet_key(
+    env_path: Path = Path(".env"),
+    *,
+    example_path: Path = Path(".env.example"),
+    fail_if_configured: bool = False,
+) -> tuple[str, str]:
+    """Ensure `env_path` exists and contains a non-empty `FERNET_KEY`.
+
+    Returns `(fernet_key, status_message)`.
+    When `fail_if_configured=True`, raises `RuntimeError` if `.env` already has a
+    non-empty `FERNET_KEY`. If `.env` exists without a key, backs it up before updating.
+    """
+    existing_lines: list[str] = []
+    if env_path.exists():
+        existing_lines = env_path.read_text(encoding="utf-8").splitlines()
+        for line in existing_lines:
+            stripped = line.strip()
+            if stripped.startswith("FERNET_KEY=") and not stripped.startswith("#"):
+                value = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                if value:
+                    if fail_if_configured:
+                        raise RuntimeError(
+                            f"{env_path} is already configured with a FERNET_KEY. "
+                            "Please run PostCue without --auto-setup."
+                        )
+                    return value, f"{env_path} already has a FERNET_KEY configured."
+
+    new_key = generate_fernet_key()
+    if env_path.exists():
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        backup_path = env_path.with_name(f"{env_path.name}.backup.{stamp}")
+        counter = 1
+        while backup_path.exists():
+            backup_path = env_path.with_name(f"{env_path.name}.backup.{stamp}-{counter}")
+            counter += 1
+        shutil.copy2(env_path, backup_path)
+
+        updated = False
+        new_lines: list[str] = []
+        for line in existing_lines:
+            if line.strip().startswith("FERNET_KEY=") and not line.strip().startswith("#") and not updated:
+                new_lines.append(f"FERNET_KEY={new_key}")
+                updated = True
+            else:
+                new_lines.append(line)
+        if not updated:
+            new_lines.append(f"FERNET_KEY={new_key}")
+        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+        return (
+            new_key,
+            f"FERNET_KEY was missing in {env_path}. Backed up the existing file to {backup_path.name} and added a new FERNET_KEY.",
+        )
+
+    if example_path.exists():
+        content = example_path.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        updated = False
+        new_lines = []
+        for line in lines:
+            if line.strip().startswith("FERNET_KEY=") and not updated:
+                new_lines.append(f"FERNET_KEY={new_key}")
+                updated = True
+            else:
+                new_lines.append(line)
+        if not updated:
+            new_lines.append(f"FERNET_KEY={new_key}")
+        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    else:
+        env_path.write_text(
+            "\n".join(
+                [
+                    f"FERNET_KEY={new_key}",
+                    "DATABASE_URL=sqlite+aiosqlite:///./data/postcue.db",
+                    "DATA_DIR=./data",
+                    "MEDIA_DIR=./data/media",
+                    "LOG_FILE=./data/logs/postcue.log",
+                    "MAX_UPLOAD_BYTES=8388608",
+                    "MOCK_PUBLISH=true",
+                    "PUBLIC_BASE_URL=http://localhost:8000",
+                    "IG_GRAPH_API_VERSION=v27.0",
+                    "IG_GRAPH_API_BASE_URL=https://graph.instagram.com",
+                    "META_APP_ID=",
+                    "META_APP_SECRET=",
+                    "META_OAUTH_REDIRECT_URI=",
+                    "TOKEN_REFRESH_WINDOW_DAYS=7",
+                    "ENABLE_EMBEDDED_WORKER=true",
+                    "WORKER_POLL_INTERVAL_SECONDS=30",
+                    "WORKER_MAX_RETRIES=3",
+                    "WORKER_BASE_BACKOFF_SECONDS=30",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    return new_key, f"Created {env_path} with a generated FERNET_KEY and default settings."
 
 
 def hash_local_password(password: str) -> str:

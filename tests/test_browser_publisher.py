@@ -69,6 +69,75 @@ async def test_browser_publisher_reports_missing_playwright(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_browser_publisher_wraps_missing_chromium_binary(monkeypatch):
+    class _FakeChromium:
+        async def launch(self, headless=False):
+            raise RuntimeError("BrowserType.launch: Executable doesn't exist at /fake/chrome")
+
+    class _FakePlaywright:
+        chromium = _FakeChromium()
+
+    class _FakeCtx:
+        async def __aenter__(self):
+            return _FakePlaywright()
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.publishers.browser._import_playwright", lambda: _FakeCtx)
+    pub = BrowserPublisher(mock_publish=False)
+    with pytest.raises(Exception, match="playwright install chromium"):
+        await pub.capture_login_session()
+
+
+@pytest.mark.asyncio
+async def test_browser_publisher_formats_empty_exception_message(monkeypatch):
+    class _FakeChromium:
+        async def launch(self, headless=False):
+            raise NotImplementedError()
+
+    class _FakePlaywright:
+        chromium = _FakeChromium()
+
+    class _FakeCtx:
+        async def __aenter__(self):
+            return _FakePlaywright()
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.publishers.browser._import_playwright", lambda: _FakeCtx)
+    pub = BrowserPublisher(mock_publish=False)
+    with pytest.raises(Exception, match="NotImplementedError"):
+        await pub.capture_login_session()
+
+
+def test_run_with_subprocess_support_uses_proactor_on_windows_selector_loop():
+    import asyncio
+    import sys
+
+    from app.publishers.browser import _run_with_subprocess_support
+
+    if sys.platform != "win32":
+        pytest.skip("Windows SelectorEventLoop test")
+
+    def _run_on_selector():
+        loop = asyncio.SelectorEventLoop()
+        try:
+            async def _inner():
+                async def _check():
+                    return isinstance(asyncio.get_running_loop(), asyncio.ProactorEventLoop)
+
+                return await _run_with_subprocess_support(_check)
+
+            return loop.run_until_complete(_inner())
+        finally:
+            loop.close()
+
+    assert _run_on_selector() is True
+
+
+@pytest.mark.asyncio
 async def test_browser_login_and_session_import_endpoints(tmp_path: Path):
     app = create_app(_make_settings(tmp_path, mock_publish=True))
     async with app.router.lifespan_context(app):

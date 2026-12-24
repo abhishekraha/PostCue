@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import csv
 import json
+import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from io import BytesIO, StringIO
@@ -20,8 +22,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.config import Settings, ensure_data_dirs, get_settings
+from app.config import (
+    Settings,
+    ensure_data_dirs,
+    get_log_file,
+    get_settings,
+    get_workspace_database_url,
+    get_workspace_media_dir,
+    get_workspace_mode_file,
+)
 from app.db import check_db_health, create_db_engine, create_session_maker, run_migrations
+from app.logging_config import configure_file_logging
 from app.models import (
     AccountType,
     AppSetting,
@@ -65,11 +76,36 @@ from app.schemas import (
     PostUpdate,
     local_to_utc,
 )
-from app.security import TokenCipher, hash_local_password, verify_local_password
+from app.security import TokenCipher, ensure_env_fernet_key, hash_local_password, verify_local_password
 from app.storage import LocalStorage, StorageProvider
 from app.worker import process_claimed_post, run_worker_loop, try_claim_post
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+logger = logging.getLogger(__name__)
+audit_logger = logging.getLogger("postcue.audit")
+_QUIET_POLL_PATHS = {
+    "/",
+    "/api/health",
+    "/api/stats",
+    "/api/settings",
+    "/api/accounts",
+    "/api/posts",
+    "/api/media",
+    "/api/templates",
+}
+
+
+def _client_ip(request: Request | None) -> str:
+    if request is None or request.client is None:
+        return "-"
+    return request.client.host or "-"
+
+
+def _preview(text: str | None, limit: int = 80) -> str:
+    if not text:
+        return ""
+    cleaned = " ".join(text.split())
+    return cleaned if len(cleaned) <= limit else f"{cleaned[:limit]}…"
 
 
 async def get_session(request: Request) -> AsyncGenerator[AsyncSession, None]:
@@ -148,15 +184,32 @@ def _serialize_account(account: SocialAccount) -> AccountResponse:
     )
 
 
-def _require_local_password(account: SocialAccount, provided_password: str | None) -> None:
+def _require_local_password(
+    account: SocialAccount,
+    provided_password: str | None,
+    *,
+    client_ip: str = "-",
+) -> None:
     if not account.local_password_hash:
         return
     if not provided_password:
+        audit_logger.warning(
+            "AUTH_DENIED account=%s account_id=%s reason=missing_password ip=%s",
+            account.handle,
+            account.id,
+            client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Local password required for account {account.handle}.",
         )
     if not verify_local_password(provided_password, account.local_password_hash):
+        audit_logger.warning(
+            "AUTH_DENIED account=%s account_id=%s reason=invalid_password ip=%s",
+            account.handle,
+            account.id,
+            client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Incorrect local password for account {account.handle}.",
@@ -171,12 +224,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Fail fast if FERNET_KEY is missing or invalid (prints keygen & setup instructions)
         cipher = TokenCipher(app_settings.fernet_key)
         ensure_data_dirs(app_settings)
-        run_migrations(app_settings.database_url)
+        log_path = configure_file_logging(get_log_file(app_settings))
+        logger.info("PostCue API starting (log_file=%s)", log_path)
 
-        engine = create_db_engine(app_settings.database_url)
-        session_maker = create_session_maker(engine)
-        await _apply_persisted_settings(session_maker, app_settings, cipher)
-        storage = LocalStorage(app_settings.media_dir)
+        # Resolve initial workspace mode (persisted mode file takes precedence over env default).
+        mode_file = get_workspace_mode_file(app_settings)
+        if mode_file.exists():
+            try:
+                saved_mode = json.loads(mode_file.read_text(encoding="utf-8"))
+                if isinstance(saved_mode.get("mock_publish"), bool):
+                    app_settings.mock_publish = saved_mode["mock_publish"]
+            except (OSError, json.JSONDecodeError):
+                logger.warning("Could not read workspace mode file %s; using default", mode_file)
+
+        live_db_url = get_workspace_database_url(app_settings, is_mock=False)
+        mock_db_url = get_workspace_database_url(app_settings, is_mock=True)
+        run_migrations(live_db_url)
+        run_migrations(mock_db_url)
+
+        live_engine = create_db_engine(live_db_url)
+        mock_engine = create_db_engine(mock_db_url)
+        live_session_maker = create_session_maker(live_engine)
+        mock_session_maker = create_session_maker(mock_engine)
+        live_storage = LocalStorage(get_workspace_media_dir(app_settings, is_mock=False))
+        mock_storage = LocalStorage(get_workspace_media_dir(app_settings, is_mock=True))
+
+        # Apply persisted non-mode settings from the live DB (keeps Meta App credentials shared).
+        saved_mock = app_settings.mock_publish
+        await _apply_persisted_settings(live_session_maker, app_settings, cipher)
+        if mode_file.exists():
+            app_settings.mock_publish = saved_mock
+
+        app.state.workspaces = {
+            "live": {"engine": live_engine, "session_maker": live_session_maker, "storage": live_storage},
+            "mock": {"engine": mock_engine, "session_maker": mock_session_maker, "storage": mock_storage},
+        }
+        active_key = "mock" if app_settings.mock_publish else "live"
+        active_ws = app.state.workspaces[active_key]
+
         publisher = GraphApiPublisher(
             mock_publish=app_settings.mock_publish,
             api_version=app_settings.ig_graph_api_version,
@@ -187,23 +272,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         app.state.settings = app_settings
         app.state.cipher = cipher
-        app.state.engine = engine
-        app.state.session_maker = session_maker
-        app.state.storage = storage
+        app.state.engine = active_ws["engine"]
+        app.state.session_maker = active_ws["session_maker"]
+        app.state.storage = active_ws["storage"]
         app.state.publisher = publisher
         app.state.oauth_client = oauth_client
         app.state.browser_publisher = browser_publisher
+        logger.info("Active workspace=%s db=%s", active_key, mock_db_url if app_settings.mock_publish else live_db_url)
 
         stop_event = asyncio.Event()
         worker_task: asyncio.Task | None = None
         if app_settings.enable_embedded_worker:
             worker_task = asyncio.create_task(
                 run_worker_loop(
-                    session_maker,
+                    active_ws["session_maker"],
                     publisher=publisher,
                     cipher=cipher,
                     settings=app_settings,
                     stop_event=stop_event,
+                    app_state=app.state,
                 )
             )
         try:
@@ -216,7 +303,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await worker_task
                 except asyncio.CancelledError:
                     pass
-            await engine.dispose()
+            await live_engine.dispose()
+            await mock_engine.dispose()
 
     app = FastAPI(
         title="PostCue",
@@ -232,6 +320,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def audit_http_requests(request: Request, call_next):
+        started = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        path = request.url.path
+        is_quiet_poll = request.method == "GET" and path in _QUIET_POLL_PATHS and response.status_code < 400
+        if not is_quiet_poll and path.startswith("/api/"):
+            log_fn = logger.warning if response.status_code >= 400 else logger.info
+            log_fn(
+                "HTTP %s %s -> %d (%.1fms) ip=%s",
+                request.method,
+                path,
+                response.status_code,
+                elapsed_ms,
+                _client_ip(request),
+            )
+        return response
 
     @app.get("/", include_in_schema=False)
     async def serve_ui():
@@ -367,23 +474,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             cfg.meta_oauth_redirect_uri = payload.meta_oauth_redirect_uri.strip()
             updates["meta_oauth_redirect_uri"] = (cfg.meta_oauth_redirect_uri, False)
 
-        for key, (stored_value, is_secret) in updates.items():
-            existing = await session.get(AppSetting, key)
-            if existing is not None:
-                existing.value = stored_value
-                existing.is_secret = is_secret
-                existing.updated_at = utcnow()
-            else:
-                session.add(AppSetting(key=key, value=stored_value, is_secret=is_secret))
-        await session.commit()
+        live_session_maker = request.app.state.workspaces["live"]["session_maker"]
+        async with live_session_maker() as settings_session:
+            for key, (stored_value, is_secret) in updates.items():
+                existing = await settings_session.get(AppSetting, key)
+                if existing is not None:
+                    existing.value = stored_value
+                    existing.is_secret = is_secret
+                    existing.updated_at = utcnow()
+                else:
+                    settings_session.add(AppSetting(key=key, value=stored_value, is_secret=is_secret))
+            await settings_session.commit()
 
-        # Hot-reload publisher & OAuth client without requiring restart
+        # Hot-reload publisher, OAuth client, and active workspace DB without requiring restart
         request.app.state.publisher.mock_publish = cfg.mock_publish
         request.app.state.publisher.publisher_type = (
             "graph_api_mock" if cfg.mock_publish else "graph_api"
         )
         request.app.state.oauth_client = InstagramOAuthClient(cfg)
         request.app.state.browser_publisher.mock_publish = cfg.mock_publish
+        if payload.mock_publish is not None:
+            ws_key = "mock" if cfg.mock_publish else "live"
+            active_ws = request.app.state.workspaces[ws_key]
+            request.app.state.engine = active_ws["engine"]
+            request.app.state.session_maker = active_ws["session_maker"]
+            request.app.state.storage = active_ws["storage"]
+            get_workspace_mode_file(cfg).write_text(
+                json.dumps({"mock_publish": cfg.mock_publish}),
+                encoding="utf-8",
+            )
+            audit_logger.info("WORKSPACE_SWITCHED workspace=%s ip=%s", ws_key, _client_ip(request))
+        safe_changes = {k: ("UPDATED" if is_secret else v) for k, (v, is_secret) in updates.items()}
+        audit_logger.info("SETTINGS_UPDATED changes=%s ip=%s", safe_changes, _client_ip(request))
         return _serialize_app_settings(cfg)
 
     @app.get("/api/accounts", response_model=list[AccountResponse], tags=["accounts"])
@@ -417,6 +539,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session.add(account)
         await session.commit()
         await session.refresh(account)
+        audit_logger.info(
+            "ACCOUNT_CREATED handle=%s account_id=%s type=%s has_password=%s",
+            account.handle,
+            account.id,
+            account.account_type,
+            bool(account.local_password_hash),
+        )
         return _serialize_account(account)
 
     @app.post(
@@ -437,9 +566,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 timeout_seconds=payload.timeout_seconds,
             )
         except BrowserPublisherUnavailableError as exc:
+            logger.warning("Browser login unavailable: %s", exc)
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
         except TerminalPublishError as exc:
+            logger.warning("Browser login failed: %s", exc)
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        except Exception:
+            logger.exception("Unexpected error during browser login")
+            raise
 
         handle = f"@{login_result.username.lstrip('@')}"
         encrypted_state = cipher.encrypt(login_result.storage_state_json)
@@ -471,6 +605,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             session.add(account)
         await session.commit()
         await session.refresh(account)
+        audit_logger.info(
+            "ACCOUNT_BROWSER_LOGIN handle=%s account_id=%s ig_user_id=%s has_password=%s",
+            account.handle,
+            account.id,
+            account.ig_user_id,
+            bool(account.local_password_hash),
+        )
         return _serialize_account(account)
 
     @app.post(
@@ -505,6 +646,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session.add(account)
         await session.commit()
         await session.refresh(account)
+        audit_logger.info(
+            "ACCOUNT_SESSION_IMPORTED handle=%s account_id=%s ig_user_id=%s has_password=%s",
+            account.handle,
+            account.id,
+            account.ig_user_id,
+            bool(account.local_password_hash),
+        )
         return _serialize_account(account)
 
     @app.get("/api/accounts/oauth/start", tags=["accounts"])
@@ -586,19 +734,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             )
         await session.commit()
+        audit_logger.info(
+            "ACCOUNT_OAUTH_CONNECTED handle=%s ig_user_id=%s auto_renew=%s validity_days=%d",
+            handle,
+            profile.ig_user_id,
+            auto_renew,
+            validity_days,
+        )
         qs = urlencode({"oauth": "success", "handle": handle})
         return RedirectResponse(url=f"/?{qs}", status_code=status.HTTP_302_FOUND)
 
     @app.post("/api/accounts/{account_id}/unlock", tags=["accounts"])
     async def unlock_account(
         account_id: str,
+        request: Request,
         x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
         session: AsyncSession = Depends(get_session),
     ) -> dict:
         account = await session.get(SocialAccount, account_id)
         if account is None:
             raise HTTPException(status_code=404, detail="Account not found")
-        _require_local_password(account, x_account_password)
+        _require_local_password(account, x_account_password, client_ip=_client_ip(request))
+        audit_logger.info(
+            "ACCOUNT_UNLOCKED handle=%s account_id=%s ip=%s",
+            account.handle,
+            account.id,
+            _client_ip(request),
+        )
         return {"ok": True, "account_id": account.id}
 
     @app.patch("/api/accounts/{account_id}", response_model=AccountResponse, tags=["accounts"])
@@ -620,6 +782,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             account.local_password_hash = hash_local_password(payload.local_password)
         await session.commit()
         await session.refresh(account)
+        audit_logger.info(
+            "ACCOUNT_UPDATED handle=%s account_id=%s auto_renew=%s validity_days=%s password_changed=%s",
+            account.handle,
+            account.id,
+            account.auto_renew_token,
+            account.token_validity_days,
+            payload.local_password is not None,
+        )
         return _serialize_account(account)
 
     @app.delete("/api/accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["accounts"])
@@ -641,6 +811,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Cannot delete account with existing scheduled or historical posts.",
             )
+        audit_logger.info("ACCOUNT_DELETED handle=%s account_id=%s", account.handle, account.id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
@@ -657,8 +828,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cfg: Settings = Depends(get_settings_dep),
     ) -> MediaAssetResponse:
         content_type = (file.content_type or "").lower()
-        if content_type not in {"image/jpeg", "image/jpg"}:
-            raise HTTPException(status_code=400, detail="Only JPEG uploads (image/jpeg) are supported.")
+        allowed_types = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+        if content_type not in allowed_types:
+            logger.warning("Rejected media upload with unsupported content_type=%s", content_type)
+            raise HTTPException(
+                status_code=400,
+                detail="Only JPEG, PNG, and WebP image uploads are supported.",
+            )
 
         data = await file.read(cfg.max_upload_bytes + 1)
         if len(data) > cfg.max_upload_bytes:
@@ -667,13 +843,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail=f"File exceeds maximum size of {cfg.max_upload_bytes} bytes.",
             )
 
+        conversion_warning: str | None = None
         try:
             with Image.open(BytesIO(data)) as img:
-                if img.format != "JPEG":
-                    raise HTTPException(status_code=400, detail="Uploaded file is not a valid JPEG image.")
-                width, height = img.size
+                img_format = (img.format or "").upper()
+                if img_format == "JPEG":
+                    width, height = img.size
+                elif img_format in {"PNG", "WEBP"}:
+                    if img.mode in {"RGBA", "LA"} or (img.mode == "P" and "transparency" in img.info):
+                        rgba = img.convert("RGBA")
+                        background = Image.new("RGB", rgba.size, (255, 255, 255))
+                        background.paste(rgba, mask=rgba.split()[3])
+                        rgb = background
+                    else:
+                        rgb = img.convert("RGB")
+                    buf = BytesIO()
+                    rgb.save(buf, format="JPEG", quality=95, subsampling=0)
+                    data = buf.getvalue()
+                    width, height = rgb.size
+                    conversion_warning = (
+                        f"Converted {img_format} to JPEG (quality=95, 4:4:4) for Instagram compatibility. "
+                        "Slight quality loss or white background for transparency may occur."
+                    )
+                    logger.warning(
+                        "Auto-converted %s upload (%s) to JPEG (%d bytes): %s",
+                        img_format,
+                        file.filename,
+                        len(data),
+                        conversion_warning,
+                    )
+                else:
+                    logger.warning("Rejected media upload with unsupported image format=%s", img_format)
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Only JPEG, PNG, and WebP images are supported.",
+                    )
         except (UnidentifiedImageError, OSError):
-            raise HTTPException(status_code=400, detail="Uploaded file is not a valid JPEG image.")
+            logger.warning("Rejected invalid/corrupt media upload (%s)", file.filename)
+            raise HTTPException(status_code=400, detail="Uploaded file is not a valid image.")
 
         asset_id = new_uuid()
         storage_key = await storage.save(data, ".jpg")
@@ -697,6 +904,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session.add(asset)
         await session.commit()
         await session.refresh(asset)
+        audit_logger.info(
+            "MEDIA_UPLOADED media_id=%s filename=%s size=%d dims=%dx%d",
+            asset.id,
+            asset.filename,
+            asset.size_bytes,
+            asset.width,
+            asset.height,
+        )
         return MediaAssetResponse(
             id=asset.id,
             filename=asset.filename,
@@ -708,6 +923,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             width=asset.width,
             height=asset.height,
             created_at=asset.created_at,
+            warning=conversion_warning,
         )
 
     @app.get("/api/media/{media_id}/file", tags=["media"])
@@ -763,6 +979,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Cannot delete media asset used by an existing post.",
             )
         await storage.delete(storage_key)
+        audit_logger.info("MEDIA_DELETED media_id=%s filename=%s", asset.id, asset.filename)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get("/api/templates", response_model=list[CaptionTemplateResponse], tags=["templates"])
@@ -903,6 +1120,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session.add(post)
         await session.commit()
         await session.refresh(post)
+        audit_logger.info(
+            "POST_CREATED post_id=%s account=%s status=%s scheduled_at=%s tz=%s media_id=%s caption=%r",
+            post.id,
+            account.handle,
+            post.status,
+            post.scheduled_at.isoformat() if post.scheduled_at else None,
+            post.user_timezone,
+            post.media_asset_id,
+            _preview(post.caption),
+        )
         return post
 
     @app.patch("/api/posts/{post_id}", response_model=PostResponse, tags=["posts"])
@@ -935,6 +1162,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         post.updated_at = utcnow()
         await session.commit()
         await session.refresh(post)
+        audit_logger.info(
+            "POST_UPDATED post_id=%s account=%s status=%s scheduled_at=%s caption=%r",
+            post.id,
+            account.handle if account else post.account_id,
+            post.status,
+            post.scheduled_at.isoformat() if post.scheduled_at else None,
+            _preview(post.caption),
+        )
         return post
 
     @app.post("/api/posts/{post_id}/cancel", response_model=PostResponse, tags=["posts"])
@@ -958,6 +1193,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         post.updated_at = utcnow()
         await session.commit()
         await session.refresh(post)
+        audit_logger.info(
+            "POST_CANCELLED post_id=%s account=%s",
+            post.id,
+            account.handle if account else post.account_id,
+        )
         return post
 
     @app.post("/api/posts/{post_id}/publish-now", response_model=PostResponse, tags=["posts"])
@@ -1004,6 +1244,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 now=now,
             )
         await session.refresh(post)
+        audit_logger.info(
+            "POST_PUBLISH_NOW post_id=%s account=%s outcome=%s media_id=%s",
+            post.id,
+            account.handle if account else post.account_id,
+            post.status,
+            post.ig_media_id,
+        )
         return post
 
     @app.post("/api/posts/{post_id}/retry", response_model=PostResponse, tags=["posts"])
@@ -1032,6 +1279,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         post.updated_at = now
         await session.commit()
         await session.refresh(post)
+        audit_logger.info("POST_RETRY post_id=%s account=%s", post.id, account.handle if account else post.account_id)
         return post
 
     @app.post(
@@ -1071,4 +1319,21 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    uvicorn.run("app.main:app", host="0.0.0.0", port=8000)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run the PostCue server")
+    parser.add_argument(
+        "--auto-setup",
+        action="store_true",
+        help="Create .env with a generated FERNET_KEY and default settings if missing before starting.",
+    )
+    args = parser.parse_args()
+    if args.auto_setup:
+        try:
+            _, setup_msg = ensure_env_fernet_key(fail_if_configured=True)
+            print(setup_msg)
+        except RuntimeError as exc:
+            print(f"Error: {exc}")
+            raise SystemExit(1) from exc
+        app = create_app()
+    uvicorn.run(app, host="0.0.0.0", port=8000)

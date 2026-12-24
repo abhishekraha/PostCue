@@ -167,6 +167,7 @@
     }
 
     .banner.info { display: flex; background: var(--info-bg); border-color: var(--info-border); color: var(--info); }
+    .banner.warn { display: flex; background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
     .banner.error { display: flex; background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
 
     .card {
@@ -742,9 +743,9 @@
           </div>
 
           <div class="field">
-            <label class="field-label" for="post-file">Image <span class="hint">JPEG only — or pick saved media</span></label>
+            <label class="field-label" for="post-file">Image <span class="hint">JPEG, PNG, or WebP (PNG/WebP auto-convert to JPEG)</span></label>
             <div class="dropzone" id="dropzone">
-              <img id="file-preview" class="preview-thumb" alt="Selected JPEG preview">
+              <img id="file-preview" class="preview-thumb" alt="Selected image preview">
               <div id="file-placeholder" class="dropzone-placeholder" aria-hidden="true">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -753,10 +754,10 @@
                 </svg>
               </div>
               <div>
-                <div id="file-label" style="font-size:0.86rem;font-weight:600;">Choose a JPEG or drop it here</div>
+                <div id="file-label" style="font-size:0.86rem;font-weight:600;">Choose an image or drop it here</div>
                 <div class="hint" id="file-meta">Max 8 MB</div>
               </div>
-              <input id="post-file" name="file" type="file" accept="image/jpeg">
+              <input id="post-file" name="file" type="file" accept="image/jpeg,image/png,image/webp">
             </div>
             <div class="inline-account-row" style="margin-top:0.5rem;">
               <select id="existing-media-select">
@@ -1206,9 +1207,11 @@
 
     function showMessage(text, isError = false) {
       messageText.textContent = text;
-      messageEl.className = "banner " + (isError ? "error" : "info");
+      const variant = isError === "warn" ? "warn" : (isError ? "error" : "info");
+      messageEl.className = "banner " + variant;
+      messageEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
       if (messageTimer) clearTimeout(messageTimer);
-      if (!isError) {
+      if (variant === "info") {
         messageTimer = setTimeout(() => { messageEl.className = "banner"; }, 6000);
       }
     }
@@ -1216,7 +1219,9 @@
     messageClose.addEventListener("click", () => { messageEl.className = "banner"; });
 
     function placeAddAccountWidget(targetSlot) {
-      targetSlot.appendChild(addAccountWidget);
+      if (addAccountWidget.parentElement !== targetSlot) {
+        targetSlot.appendChild(addAccountWidget);
+      }
       addAccountWidget.hidden = false;
     }
 
@@ -1234,7 +1239,10 @@
     document.getElementById("close-account-modal").addEventListener("click", closeAddAccountModal);
     accountModal.addEventListener("click", (e) => { if (e.target === accountModal) closeAddAccountModal(); });
 
-    document.getElementById("open-settings-btn").addEventListener("click", () => { settingsModal.hidden = false; });
+    document.getElementById("open-settings-btn").addEventListener("click", () => {
+      settingsModal.hidden = false;
+      fetchSettings(true);
+    });
     document.getElementById("close-settings-modal").addEventListener("click", () => { settingsModal.hidden = true; });
     settingsModal.addEventListener("click", (e) => { if (e.target === settingsModal) settingsModal.hidden = true; });
 
@@ -1273,7 +1281,11 @@
         return;
       }
       fileLabel.textContent = file.name;
-      fileMeta.textContent = `${(file.size / 1024).toFixed(1)} KB`;
+      const isNonJpeg = file.type && !["image/jpeg", "image/jpg"].includes(file.type.toLowerCase());
+      fileMeta.textContent = isNonJpeg
+        ? `${(file.size / 1024).toFixed(1)} KB — Warning: will be auto-converted to JPEG (quality=95, 4:4:4)`
+        : `${(file.size / 1024).toFixed(1)} KB`;
+      fileMeta.style.color = isNonJpeg ? "var(--warn)" : "";
       const reader = new FileReader();
       reader.onload = (e) => {
         filePreview.src = e.target.result;
@@ -1325,15 +1337,34 @@
       }
     }
 
-    async function fetchSettings() {
+    async function fetchSettings(force = false) {
+      if (!force && !settingsModal.hidden) return;
       const res = await fetch("/api/settings");
       if (!res.ok) return;
+      if (!force && !settingsModal.hidden) return;
       const cfg = await res.json();
       document.getElementById("setting-mock-publish").checked = Boolean(cfg.mock_publish);
       document.getElementById("setting-meta-app-id").value = cfg.meta_app_id || "";
       document.getElementById("setting-public-base-url").value = cfg.public_base_url || "";
       document.getElementById("setting-redirect-uri").value = cfg.meta_oauth_redirect_uri || "";
       secretStatus.textContent = cfg.has_meta_app_secret ? "Saved" : "Not set";
+    }
+
+    function syncSelectOptions(selectEl, options) {
+      const nextKey = options.map((o) => `${o.value}\0${o.label}`).join("\n");
+      if (selectEl.dataset.optionsKey === nextKey) return;
+      const prev = selectEl.value;
+      selectEl.innerHTML = "";
+      for (const o of options) {
+        const opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = o.label;
+        selectEl.appendChild(opt);
+      }
+      selectEl.dataset.optionsKey = nextKey;
+      if (prev && options.some((o) => String(o.value) === String(prev))) {
+        selectEl.value = prev;
+      }
     }
 
     function renderAccounts(accounts) {
@@ -1351,17 +1382,10 @@
         lockScreenView.hidden = false;
         onboardingView.hidden = true;
         workspaceView.hidden = true;
-        const prevUnlock = unlockAccountSelect.value;
-        unlockAccountSelect.innerHTML = "";
-        for (const acc of accounts.filter((a) => a.has_local_password)) {
-          const opt = document.createElement("option");
-          opt.value = acc.id;
-          opt.textContent = acc.handle;
-          unlockAccountSelect.appendChild(opt);
-        }
-        if (prevUnlock && [...unlockAccountSelect.options].some((o) => o.value === prevUnlock)) {
-          unlockAccountSelect.value = prevUnlock;
-        }
+        syncSelectOptions(
+          unlockAccountSelect,
+          accounts.filter((a) => a.has_local_password).map((a) => ({ value: a.id, label: a.handle })),
+        );
         return;
       }
 
@@ -1370,17 +1394,10 @@
       workspaceView.hidden = false;
       accountsCount.textContent = `${accounts.length} account${accounts.length === 1 ? "" : "s"}`;
 
-      const prev = accountSelect.value;
-      accountSelect.innerHTML = "";
-      for (const acc of accounts) {
-        const opt = document.createElement("option");
-        opt.value = acc.id;
-        opt.textContent = acc.handle;
-        accountSelect.appendChild(opt);
-      }
-      if (prev && accounts.some((a) => String(a.id) === String(prev))) {
-        accountSelect.value = prev;
-      }
+      syncSelectOptions(
+        accountSelect,
+        accounts.map((a) => ({ value: a.id, label: a.handle })),
+      );
 
       accountsTbody.innerHTML = "";
       for (const acc of accounts) {
@@ -1539,25 +1556,19 @@
       const res = await fetch("/api/media");
       if (!res.ok) return;
       const items = await res.json();
-      const prev = existingMediaSelect.value;
-      existingMediaSelect.innerHTML = "";
-      const placeholder = document.createElement("option");
-      placeholder.value = "";
-      placeholder.textContent = items.length ? "Or reuse an uploaded image…" : "No saved images yet";
-      existingMediaSelect.appendChild(placeholder);
-      for (const item of items) {
-        const opt = document.createElement("option");
-        opt.value = item.id;
-        opt.textContent = `${item.filename} (${item.width}x${item.height})`;
-        existingMediaSelect.appendChild(opt);
-      }
-      if (prev && items.some((i) => i.id === prev)) existingMediaSelect.value = prev;
+      syncSelectOptions(existingMediaSelect, [
+        { value: "", label: items.length ? "Or reuse an uploaded image…" : "No saved images yet" },
+        ...items.map((item) => ({ value: item.id, label: `${item.filename} (${item.width}x${item.height})` })),
+      ]);
     }
 
     async function fetchTemplates() {
       const res = await fetch("/api/templates");
       if (!res.ok) return;
       const templates = await res.json();
+      const nextKey = templates.map((t) => `${t.id}\0${t.name}\0${t.content}`).join("\n");
+      if (templateChipsEl.dataset.templatesKey === nextKey) return;
+      templateChipsEl.dataset.templatesKey = nextKey;
       templateChipsEl.querySelectorAll(".tmpl-chip").forEach((el) => el.remove());
       const saveBtn = document.getElementById("save-template-btn");
       for (const tmpl of templates) {
@@ -2039,8 +2050,9 @@
         if (!res.ok) throw new Error(await extractError(res));
         secretInput.value = "";
         settingsModal.hidden = true;
-        await Promise.all([fetchHealth(), fetchSettings()]);
-        showMessage("Settings saved.");
+        try { sessionStorage.removeItem(AUTH_CACHE_KEY); } catch {}
+        await refreshAll();
+        showMessage(`Settings saved (${body.mock_publish ? "Mock" : "Live"} workspace active).`);
       } catch (err) {
         showMessage(`Save settings failed: ${err.message}`, true);
       }
@@ -2053,12 +2065,13 @@
       const caption = captionEl.value;
       const scheduledAt = document.getElementById("post-scheduled-at").value;
       if (!accountId) return showMessage("Select an account first.", true);
-      if (!file && !existingMediaId) return showMessage("Select a JPEG image or pick saved media.", true);
+      if (!file && !existingMediaId) return showMessage("Select an image (JPEG, PNG, or WebP) or pick saved media.", true);
       if (!scheduledAt) return showMessage("Pick a scheduled date and time.", true);
       const auth = resolvePasswordHeaders(accountId);
       if (auth === null) return;
       try {
         let mediaAssetId = existingMediaId;
+        let mediaWarning = null;
         if (!mediaAssetId) {
           const formData = new FormData();
           formData.append("file", file);
@@ -2066,6 +2079,7 @@
           if (!mediaRes.ok) throw new Error(`Media upload failed: ${await extractError(mediaRes)}`);
           const mediaData = await mediaRes.json();
           mediaAssetId = mediaData.id ?? mediaData.media_asset_id;
+          mediaWarning = mediaData.warning || null;
         }
 
         const postRes = await fetch("/api/posts", {
@@ -2086,7 +2100,12 @@
         updateFilePreview(null);
         captionCount.textContent = "0 / 2,200";
         await Promise.all([fetchPosts(), fetchMediaLibrary()]);
-        showMessage(targetStatus === "DRAFT" ? "Saved as draft." : "Post scheduled successfully.");
+        const baseMsg = targetStatus === "DRAFT" ? "Saved as draft." : "Post scheduled successfully.";
+        if (mediaWarning) {
+          showMessage(`${baseMsg} Warning: ${mediaWarning}`, "warn");
+        } else {
+          showMessage(baseMsg);
+        }
       } catch (err) {
         showMessage(err.message, true);
       }
