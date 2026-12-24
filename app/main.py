@@ -56,7 +56,7 @@ from app.models import (
     new_uuid,
     utcnow,
 )
-from app.publishers.base import TerminalPublishError
+from app.publishers.base import TerminalPublishError, get_publish_activity
 from app.publishers.browser import (
     BrowserPublisher,
     BrowserPublisherUnavailableError,
@@ -115,7 +115,29 @@ _QUIET_POLL_PATHS = {
     "/api/media",
     "/api/templates",
     "/api/comments",
+    "/api/comments/counts",
+    "/api/activity",
 }
+
+
+_SENSITIVE_KEY_PARTS = ("password", "secret", "token", "cookie", "storage_state", "authorization", "fernet")
+
+
+def _redact_payload(obj, *, max_str: int = 240):
+    if isinstance(obj, dict):
+        redacted = {}
+        for k, v in obj.items():
+            key_lower = str(k).lower()
+            if any(part in key_lower for part in _SENSITIVE_KEY_PARTS):
+                redacted[k] = "***REDACTED***"
+            else:
+                redacted[k] = _redact_payload(v, max_str=max_str)
+        return redacted
+    if isinstance(obj, list):
+        return [_redact_payload(item, max_str=max_str) for item in obj]
+    if isinstance(obj, str) and len(obj) > max_str:
+        return f"{obj[:max_str]}…({len(obj)} chars)"
+    return obj
 
 
 def _client_ip(request: Request | None) -> str:
@@ -446,19 +468,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def audit_http_requests(request: Request, call_next):
         started = time.perf_counter()
+        path = request.url.path
+        payload_summary = ""
+        if path.startswith("/api/") and request.method in {"POST", "PATCH", "PUT", "DELETE"}:
+            ctype = (request.headers.get("content-type") or "").lower()
+            if "application/json" in ctype:
+                raw_body = await request.body()
+                if raw_body:
+                    try:
+                        parsed = json.loads(raw_body)
+                        payload_summary = f" payload={json.dumps(_redact_payload(parsed), ensure_ascii=False)}"
+                    except (ValueError, UnicodeDecodeError):
+                        payload_summary = f" payload=<invalid-json:{len(raw_body)}B>"
+            elif "multipart/form-data" in ctype:
+                payload_summary = " payload=<multipart>"
         response = await call_next(request)
         elapsed_ms = (time.perf_counter() - started) * 1000
-        path = request.url.path
         is_quiet_poll = request.method == "GET" and path in _QUIET_POLL_PATHS and response.status_code < 400
         if not is_quiet_poll and path.startswith("/api/"):
+            query = f"?{request.url.query}" if request.url.query else ""
             log_fn = logger.warning if response.status_code >= 400 else logger.info
             log_fn(
-                "HTTP %s %s -> %d (%.1fms) ip=%s",
+                "HTTP %s %s%s -> %d (%.1fms) ip=%s%s",
                 request.method,
                 path,
+                query,
                 response.status_code,
                 elapsed_ms,
                 _client_ip(request),
+                payload_summary,
             )
         return response
 
@@ -472,6 +510,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             media_type="text/html",
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
+
+    @app.get("/api/activity", tags=["health"])
+    async def get_activity() -> dict:
+        return get_publish_activity()
 
     @app.get("/api/health", response_model=HealthResponse, tags=["health"])
     async def health(
@@ -961,20 +1003,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Only JPEG, PNG, and WebP image uploads are supported.",
             )
 
-        data = await file.read(cfg.max_upload_bytes + 1)
-        if len(data) > cfg.max_upload_bytes:
+        # Allow raw uploads up to 4x max_upload_bytes so oversized photos/PNGs can be auto-compressed.
+        raw_limit = cfg.max_upload_bytes * 4
+        data = await file.read(raw_limit + 1)
+        if len(data) > raw_limit:
             raise HTTPException(
                 status_code=413,
-                detail=f"File exceeds maximum size of {cfg.max_upload_bytes} bytes.",
+                detail=f"File exceeds maximum raw upload size of {raw_limit} bytes.",
             )
 
+        orig_size = len(data)
         conversion_warning: str | None = None
         try:
             with Image.open(BytesIO(data)) as img:
                 img_format = (img.format or "").upper()
-                if img_format == "JPEG":
+                if img_format == "JPEG" and orig_size <= cfg.max_upload_bytes:
                     width, height = img.size
-                elif img_format in {"PNG", "WEBP"}:
+                elif img_format in {"JPEG", "MPO", "PNG", "WEBP"}:
                     if img.mode in {"RGBA", "LA"} or (img.mode == "P" and "transparency" in img.info):
                         rgba = img.convert("RGBA")
                         background = Image.new("RGB", rgba.size, (255, 255, 255))
@@ -982,19 +1027,62 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         rgb = background
                     else:
                         rgb = img.convert("RGB")
-                    buf = BytesIO()
-                    rgb.save(buf, format="JPEG", quality=95, subsampling=0)
-                    data = buf.getvalue()
-                    width, height = rgb.size
-                    conversion_warning = (
-                        f"Converted {img_format} to JPEG (quality=95, 4:4:4) for Instagram compatibility. "
-                        "Slight quality loss or white background for transparency may occur."
-                    )
+
+                    compressed = False
+                    if img_format in {"PNG", "WEBP"}:
+                        buf = BytesIO()
+                        rgb.save(buf, format="JPEG", quality=95, subsampling=0)
+                        candidate = buf.getvalue()
+                        if len(candidate) <= cfg.max_upload_bytes:
+                            data = candidate
+                            width, height = rgb.size
+                            conversion_warning = (
+                                f"Converted {img_format} to JPEG (quality=95, 4:4:4) for Instagram compatibility. "
+                                "Slight quality loss or white background for transparency may occur."
+                            )
+                            compressed = True
+
+                    if not compressed:
+                        work = rgb
+                        fitted = False
+                        chosen_quality = 92
+                        for max_side in (None, 2160, 1920, 1600, 1440, 1080):
+                            if max_side is not None and max(work.size) > max_side:
+                                work = rgb.copy()
+                                work.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+                            for quality in (92, 85, 78, 70, 60):
+                                buf = BytesIO()
+                                work.save(buf, format="JPEG", quality=quality, optimize=True)
+                                candidate = buf.getvalue()
+                                if len(candidate) <= cfg.max_upload_bytes:
+                                    data = candidate
+                                    width, height = work.size
+                                    chosen_quality = quality
+                                    fitted = True
+                                    break
+                            if fitted:
+                                break
+                        if not fitted:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=(
+                                    f"Could not compress image under maximum size of {cfg.max_upload_bytes} bytes."
+                                ),
+                            )
+                        conversion_warning = (
+                            f"File size exceeded max allowed; auto-compressed {img_format} to JPEG "
+                            f"({orig_size / (1024 * 1024):.1f} MB → {len(data) / (1024 * 1024):.1f} MB, "
+                            f"{width}x{height}, quality={chosen_quality})."
+                        )
+
                     logger.warning(
-                        "Auto-converted %s upload (%s) to JPEG (%d bytes): %s",
+                        "Processed %s upload (%s) to JPEG (%d -> %d bytes, %dx%d): %s",
                         img_format,
                         file.filename,
+                        orig_size,
                         len(data),
+                        width,
+                        height,
                         conversion_warning,
                     )
                 else:
@@ -1183,16 +1271,60 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Content-Disposition": 'attachment; filename="postcue-schedule.csv"'},
         )
 
+    def _extract_post_url(post: ScheduledPost) -> str | None:
+        media_id = post.ig_media_id or ""
+        if media_id.startswith("ig_post_"):
+            shortcode = media_id[len("ig_post_") :]
+            if shortcode:
+                return f"https://www.instagram.com/p/{shortcode}/"
+        for att in getattr(post, "attempts", []) or []:
+            if att.status != PostStatus.PUBLISHED.value or not att.response_payload:
+                continue
+            try:
+                parsed = json.loads(att.response_payload)
+                publish_info = parsed.get("publish") if isinstance(parsed, dict) else None
+                if isinstance(publish_info, dict) and publish_info.get("permalink"):
+                    return str(publish_info["permalink"])
+            except (ValueError, TypeError):
+                continue
+        return None
+
+    def _serialize_post_response(post: ScheduledPost) -> PostResponse:
+        return PostResponse(
+            id=post.id,
+            account_id=post.account_id,
+            media_asset_id=post.media_asset_id,
+            caption=post.caption,
+            scheduled_at=post.scheduled_at,
+            user_timezone=post.user_timezone,
+            status=PostStatus(post.status),
+            ig_container_id=post.ig_container_id,
+            ig_media_id=post.ig_media_id,
+            ig_post_url=_extract_post_url(post),
+            retry_count=post.retry_count,
+            next_retry_at=post.next_retry_at,
+            last_error=post.last_error,
+            auto_reply_mode=AutoReplyMode(post.auto_reply_mode),
+            auto_reply_keywords=post.auto_reply_keywords,
+            auto_reply_message=post.auto_reply_message,
+            created_at=post.created_at,
+            updated_at=post.updated_at,
+        )
+
     @app.get("/api/posts", response_model=list[PostResponse], tags=["posts"])
     async def list_posts(
         status_filter: PostStatus | None = Query(default=None, alias="status"),
         session: AsyncSession = Depends(get_session),
-    ) -> list[ScheduledPost]:
-        stmt = select(ScheduledPost).order_by(ScheduledPost.scheduled_at.asc())
+    ) -> list[PostResponse]:
+        stmt = (
+            select(ScheduledPost)
+            .options(selectinload(ScheduledPost.attempts))
+            .order_by(ScheduledPost.scheduled_at.asc())
+        )
         if status_filter is not None:
             stmt = stmt.where(ScheduledPost.status == status_filter.value)
         result = await session.execute(stmt)
-        return list(result.scalars().all())
+        return [_serialize_post_response(p) for p in result.scalars().all()]
 
     @app.get("/api/posts/{post_id}", response_model=PostDetailResponse, tags=["posts"])
     async def get_post(
