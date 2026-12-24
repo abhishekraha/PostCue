@@ -13,8 +13,6 @@ All runtime data (databases, uploaded media, and rolling audit logs) lives under
 > - **[PostCue Website & Overview](https://abhishekraha.github.io/PostCue/)**
 > - **[Launch the "Set Me Up" Wizard →](https://abhishekraha.github.io/PostCue/#setup)**
 
-The self-contained site lives in [`docs/index.html`](docs/index.html) and supports both dark (default) and light mode.
-
 To publish updates on GitHub Pages: **Settings → Pages → Build and deployment → Deploy from a branch**, select your branch and `/docs` folder, then save.
 
 ## Key Features
