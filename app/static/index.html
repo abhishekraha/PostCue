@@ -406,6 +406,10 @@
 
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    #page-admin { grid-template-columns: minmax(0, 1fr); }
+    #posts-list-wrap table { min-width: 900px; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; min-width: 178px; }
+    .row-actions .btn { white-space: nowrap; }
 
     th {
       text-align: left;
@@ -480,6 +484,7 @@
       place-items: center;
       padding: 1rem;
     }
+    #edit-post-modal, #history-modal { z-index: 60; }
 
     .modal {
       width: 100%;
@@ -531,8 +536,14 @@
       padding: 0.3rem;
       background: var(--surface-subtle);
       font-size: 0.72rem;
+      cursor: default;
+      transition: border-color 0.15s, background 0.15s;
     }
-    .cal-cell.empty { opacity: 0.35; }
+    .cal-cell.no-posts { cursor: default; }
+    .cal-cell[role="button"] { cursor: pointer; }
+    .cal-cell[role="button"]:hover { border-color: var(--accent); background: var(--surface); }
+    .cal-cell[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .cal-cell.empty { opacity: 0.35; cursor: default; }
     .cal-day { font-weight: 700; color: var(--text-muted); margin-bottom: 0.2rem; }
     .cal-item {
       display: block;
@@ -545,10 +556,29 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       font-weight: 600;
+      cursor: pointer;
     }
     .cal-item.PUBLISHED { background: var(--success-bg); color: var(--success); }
     .cal-item.DRAFT { background: var(--surface); color: var(--text-muted); border: 1px solid var(--border); }
     .cal-item.FAILED_RETRYABLE, .cal-item.FAILED_TERMINAL { background: var(--danger-bg); color: var(--danger); }
+
+    .day-post {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.85rem;
+      background: var(--surface-subtle);
+    }
+    .day-post + .day-post { margin-top: 0.65rem; }
+    .day-post-head {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.45rem;
+    }
+    .day-post-time { margin-left: auto; font-size: 0.78rem; color: var(--text-muted); white-space: nowrap; }
+    .day-post-caption { margin: 0 0 0.65rem; font-size: 0.86rem; white-space: pre-wrap; word-break: break-word; }
+    .day-post .row-actions { min-width: 0; }
 
     pre.json-box {
       background: var(--surface-subtle);
@@ -822,8 +852,8 @@
           </div>
           <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
             <input id="post-search" type="text" placeholder="Search captions…" style="width:170px;padding:0.3rem 0.55rem;font-size:0.8rem;">
-            <button id="view-list-btn" class="filter-btn active" type="button">List</button>
-            <button id="view-cal-btn" class="filter-btn" type="button">Calendar</button>
+            <button id="view-list-btn" class="filter-btn" type="button">List</button>
+            <button id="view-cal-btn" class="filter-btn active" type="button">Calendar</button>
             <a class="btn btn-sm" href="/api/posts/export.csv" style="text-decoration:none;">Export CSV</a>
           </div>
         </div>
@@ -835,7 +865,7 @@
           <button type="button" class="filter-btn" data-filter="FAILED">Failed</button>
           <button type="button" class="filter-btn" data-filter="CANCELLED">Cancelled</button>
         </div>
-        <div id="posts-list-wrap" class="table-wrap">
+        <div id="posts-list-wrap" class="table-wrap" hidden>
           <table>
             <thead>
               <tr>
@@ -852,7 +882,7 @@
             </tbody>
           </table>
         </div>
-        <div id="posts-calendar-wrap" hidden>
+        <div id="posts-calendar-wrap">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.6rem;">
             <button id="cal-prev-btn" class="btn btn-sm" type="button">&larr; Prev</button>
             <strong id="cal-month-label"></strong>
@@ -1008,6 +1038,20 @@
         <button id="close-history-modal" class="btn btn-sm" type="button">Close</button>
       </div>
       <div id="history-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Calendar Day Posts -->
+  <div id="day-posts-modal" class="modal-backdrop" hidden>
+    <div class="modal" style="max-width:620px;">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title" id="day-posts-title">Posts on this day</h2>
+          <p class="card-desc" id="day-posts-subtitle"></p>
+        </div>
+        <button id="close-day-posts-modal" class="btn btn-sm" type="button">Close</button>
+      </div>
+      <div id="day-posts-body"></div>
     </div>
   </div>
 
@@ -1524,12 +1568,21 @@
     const editPostModal = document.getElementById("edit-post-modal");
     const historyModal = document.getElementById("history-modal");
     const historyBody = document.getElementById("history-body");
+    const dayPostsModal = document.getElementById("day-posts-modal");
+    const dayPostsTitle = document.getElementById("day-posts-title");
+    const dayPostsSubtitle = document.getElementById("day-posts-subtitle");
+    const dayPostsBody = document.getElementById("day-posts-body");
     let calendarMonthOffset = 0;
+    let openDayDate = null;
 
     document.getElementById("close-edit-modal").addEventListener("click", () => { editPostModal.hidden = true; });
     editPostModal.addEventListener("click", (e) => { if (e.target === editPostModal) editPostModal.hidden = true; });
     document.getElementById("close-history-modal").addEventListener("click", () => { historyModal.hidden = true; });
     historyModal.addEventListener("click", (e) => { if (e.target === historyModal) historyModal.hidden = true; });
+    document.getElementById("close-day-posts-modal").addEventListener("click", () => { dayPostsModal.hidden = true; openDayDate = null; });
+    dayPostsModal.addEventListener("click", (e) => {
+      if (e.target === dayPostsModal) { dayPostsModal.hidden = true; openDayDate = null; }
+    });
 
     function toLocalInputValue(date) {
       const pad = (n) => String(n).padStart(2, "0");
@@ -1715,6 +1768,139 @@
     });
     setActivePage(window.location.hash === "#admin" ? "admin" : "schedule");
 
+    function appendPostActions(group, post) {
+      if (post.status === "DRAFT" || post.status === "SCHEDULED") {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-sm";
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", () => openEditPost(post));
+        group.appendChild(editBtn);
+
+        const pubNowBtn = document.createElement("button");
+        pubNowBtn.type = "button";
+        pubNowBtn.className = "btn btn-sm btn-primary";
+        pubNowBtn.textContent = "Publish Now";
+        pubNowBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/publish-now`, "POST", post.account_id, "Post publish triggered."));
+        group.appendChild(pubNowBtn);
+      }
+      if (post.status === "FAILED_RETRYABLE" || post.status === "FAILED_TERMINAL") {
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "btn btn-sm";
+        retryBtn.textContent = "Retry";
+        retryBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/retry`, "POST", post.account_id, "Post queued for retry."));
+        group.appendChild(retryBtn);
+      }
+      if (post.status === "SCHEDULED") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-sm btn-danger";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/cancel`, "POST", post.account_id, "Post cancelled."));
+        group.appendChild(cancelBtn);
+      }
+
+      const dupBtn = document.createElement("button");
+      dupBtn.type = "button";
+      dupBtn.className = "btn btn-sm";
+      dupBtn.textContent = "Duplicate";
+      dupBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/duplicate`, "POST", post.account_id, "Duplicated as draft."));
+      group.appendChild(dupBtn);
+
+      const histBtn = document.createElement("button");
+      histBtn.type = "button";
+      histBtn.className = "btn btn-sm";
+      histBtn.textContent = "History";
+      histBtn.addEventListener("click", () => openHistory(post.id));
+      group.appendChild(histBtn);
+    }
+
+    function matchesPostFilters(post, query = postSearchEl.value.trim().toLowerCase()) {
+      if (activeFilter === "FAILED") {
+        if (post.status !== "FAILED_RETRYABLE" && post.status !== "FAILED_TERMINAL") return false;
+      } else if (activeFilter && post.status !== activeFilter) {
+        return false;
+      }
+      if (query && !(post.caption || "").toLowerCase().includes(query)) return false;
+      return true;
+    }
+
+    function postsForDay(year, month, day) {
+      return latestPosts
+        .filter((p) => {
+          if (!p.scheduled_at) return false;
+          const dt = new Date(p.scheduled_at);
+          if (dt.getFullYear() !== year || dt.getMonth() !== month || dt.getDate() !== day) return false;
+          return matchesPostFilters(p);
+        })
+        .sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at));
+    }
+
+    function renderDayPosts() {
+      if (!openDayDate) return;
+      const { year, month, day } = openDayDate;
+      const dayPosts = postsForDay(year, month, day);
+      const dateLabel = new Date(year, month, day).toLocaleDateString(undefined, {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      });
+      dayPostsTitle.textContent = dateLabel;
+      dayPostsSubtitle.textContent = dayPosts.length
+        ? `${dayPosts.length} post${dayPosts.length === 1 ? "" : "s"} scheduled`
+        : "No posts scheduled";
+      dayPostsBody.innerHTML = "";
+      if (!dayPosts.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "No posts scheduled for this day.";
+        dayPostsBody.appendChild(empty);
+        return;
+      }
+      for (const post of dayPosts) {
+        const card = document.createElement("div");
+        card.className = "day-post";
+        card.dataset.postId = post.id;
+
+        const head = document.createElement("div");
+        head.className = "day-post-head";
+        const badge = document.createElement("span");
+        badge.className = `badge badge-${post.status}`;
+        badge.textContent = post.status;
+        head.appendChild(badge);
+
+        const account = latestAccounts.find((a) => a.id === post.account_id);
+        const handle = document.createElement("strong");
+        handle.textContent = account ? account.handle : "Unknown account";
+        head.appendChild(handle);
+
+        const time = document.createElement("span");
+        time.className = "day-post-time";
+        time.textContent = formatTime(post.scheduled_at);
+        head.appendChild(time);
+        card.appendChild(head);
+
+        const caption = document.createElement("p");
+        caption.className = "day-post-caption";
+        caption.textContent = post.caption || "(No caption)";
+        card.appendChild(caption);
+
+        const group = document.createElement("div");
+        group.className = "row-actions";
+        appendPostActions(group, post);
+        card.appendChild(group);
+        dayPostsBody.appendChild(card);
+      }
+    }
+
+    function openDayPosts(year, month, day) {
+      openDayDate = { year, month, day };
+      renderDayPosts();
+      dayPostsModal.hidden = false;
+    }
+
     function renderCalendar() {
       const grid = document.getElementById("cal-grid");
       grid.innerHTML = "";
@@ -1741,22 +1927,39 @@
       }
       for (let day = 1; day <= daysInMonth; day++) {
         const cell = document.createElement("div");
-        cell.className = "cal-cell";
+        const dayPosts = postsForDay(year, month, day);
+        cell.className = dayPosts.length ? "cal-cell" : "cal-cell no-posts";
+        const dateLabel = new Date(year, month, day).toLocaleDateString(undefined, {
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        });
+        if (dayPosts.length) {
+          cell.tabIndex = 0;
+          cell.setAttribute("role", "button");
+          cell.setAttribute("aria-label", `View posts on ${dateLabel}`);
+          cell.title = `View ${dayPosts.length} post${dayPosts.length === 1 ? "" : "s"} on ${dateLabel}`;
+          const openThisDay = () => openDayPosts(year, month, day);
+          cell.addEventListener("click", openThisDay);
+          cell.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openThisDay();
+            }
+          });
+        } else {
+          cell.title = `No posts on ${dateLabel}`;
+        }
         const num = document.createElement("div");
         num.className = "cal-day";
         num.textContent = String(day);
         cell.appendChild(num);
 
-        const dayPosts = latestPosts.filter((p) => {
-          if (!p.scheduled_at) return false;
-          const dt = new Date(p.scheduled_at);
-          return dt.getFullYear() === year && dt.getMonth() === month && dt.getDate() === day;
-        });
         for (const p of dayPosts) {
           const item = document.createElement("span");
           item.className = `cal-item ${p.status}`;
           item.textContent = p.caption || p.status;
-          item.title = `${p.status} — ${formatTime(p.scheduled_at)}`;
+          item.title = `${p.status} - ${formatTime(p.scheduled_at)}`;
           cell.appendChild(item);
         }
         grid.appendChild(cell);
@@ -1783,15 +1986,9 @@
     function renderPosts() {
       updateKpis();
       const query = postSearchEl.value.trim().toLowerCase();
-      const filtered = latestPosts.filter((p) => {
-        if (activeFilter === "FAILED") {
-          if (p.status !== "FAILED_RETRYABLE" && p.status !== "FAILED_TERMINAL") return false;
-        } else if (activeFilter && p.status !== activeFilter) {
-          return false;
-        }
-        if (query && !(p.caption || "").toLowerCase().includes(query)) return false;
-        return true;
-      });
+      const filtered = latestPosts.filter((p) => matchesPostFilters(p, query));
+      if (!postsCalendarWrap.hidden) renderCalendar();
+      if (!dayPostsModal.hidden) renderDayPosts();
       postsTbody.innerHTML = "";
       if (!filtered.length) {
         const tr = document.createElement("tr");
@@ -1846,62 +2043,14 @@
 
         const actTd = document.createElement("td");
         const group = document.createElement("div");
-        group.style.display = "flex";
-        group.style.gap = "0.3rem";
-        group.style.flexWrap = "wrap";
-
-        if (post.status === "DRAFT" || post.status === "SCHEDULED") {
-          const editBtn = document.createElement("button");
-          editBtn.type = "button";
-          editBtn.className = "btn btn-sm";
-          editBtn.textContent = "Edit";
-          editBtn.addEventListener("click", () => openEditPost(post));
-          group.appendChild(editBtn);
-
-          const pubNowBtn = document.createElement("button");
-          pubNowBtn.type = "button";
-          pubNowBtn.className = "btn btn-sm btn-primary";
-          pubNowBtn.textContent = "Publish Now";
-          pubNowBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/publish-now`, "POST", post.account_id, "Post publish triggered."));
-          group.appendChild(pubNowBtn);
-        }
-        if (post.status === "FAILED_RETRYABLE" || post.status === "FAILED_TERMINAL") {
-          const retryBtn = document.createElement("button");
-          retryBtn.type = "button";
-          retryBtn.className = "btn btn-sm";
-          retryBtn.textContent = "Retry";
-          retryBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/retry`, "POST", post.account_id, "Post queued for retry."));
-          group.appendChild(retryBtn);
-        }
-        if (post.status === "SCHEDULED") {
-          const cancelBtn = document.createElement("button");
-          cancelBtn.type = "button";
-          cancelBtn.className = "btn btn-sm btn-danger";
-          cancelBtn.textContent = "Cancel";
-          cancelBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/cancel`, "POST", post.account_id, "Post cancelled."));
-          group.appendChild(cancelBtn);
-        }
-
-        const dupBtn = document.createElement("button");
-        dupBtn.type = "button";
-        dupBtn.className = "btn btn-sm";
-        dupBtn.textContent = "Duplicate";
-        dupBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/duplicate`, "POST", post.account_id, "Duplicated as draft."));
-        group.appendChild(dupBtn);
-
-        const histBtn = document.createElement("button");
-        histBtn.type = "button";
-        histBtn.className = "btn btn-sm";
-        histBtn.textContent = "History";
-        histBtn.addEventListener("click", () => openHistory(post.id));
-        group.appendChild(histBtn);
+        group.className = "row-actions";
+        appendPostActions(group, post);
 
         actTd.appendChild(group);
         tr.appendChild(actTd);
 
         postsTbody.appendChild(tr);
       }
-      if (!postsCalendarWrap.hidden) renderCalendar();
     }
 
     async function fetchPosts() {

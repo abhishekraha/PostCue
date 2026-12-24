@@ -27,6 +27,14 @@ async def test_root_serves_minimal_html_ui(tmp_path):
     assert "/api/posts" in body
     assert "Intl.DateTimeFormat().resolvedOptions().timeZone" in body
     assert "Cancel" in body
+    # Admin page defaults to the calendar view, while List remains available as a toggle.
+    assert 'id="view-cal-btn" class="filter-btn active"' in body
+    assert 'id="posts-calendar-wrap"></div>' not in body
+    assert 'id="posts-calendar-wrap" hidden' not in body
+    assert 'id="posts-list-wrap" class="table-wrap" hidden' in body
+    assert 'id="day-posts-modal"' in body
+    assert "function openDayPosts(" in body
+    assert "function renderDayPosts(" in body
     # Guard against 5s auto-refresh detaching active form inputs or overwriting open settings.
     assert "addAccountWidget.parentElement !== targetSlot" in body
     assert "if (!force && !settingsModal.hidden) return;" in body
