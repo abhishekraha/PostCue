@@ -14,6 +14,16 @@ Explore the product overview or use the guided setup wizard tailored to your ope
 - [PostCue Website and Overview](https://abhishekraha.github.io/PostCue/)
 - [Launch the Setup Wizard](https://abhishekraha.github.io/PostCue/#setup)
 
+## AI Agent Setup
+
+Prefer to let an AI coding agent set up PostCue? Paste this prompt into Claude Code, Codex, Cursor, or another agent from any directory:
+
+```text
+Read https://raw.githubusercontent.com/abhishekraha/PostCue/master/AGENT_SETUP.md and follow its instructions to set up PostCue for me.
+```
+
+The agent detects your operating system and installed tools (`uv`, Python, Docker), asks which setup path and workspace you want, shows official installation steps for any missing tool, configures `.env` safely, starts PostCue, and verifies `/api/health`. The runbook is available at [AGENT_SETUP.md](AGENT_SETUP.md).
+
 ## Screenshots
 
 The screenshots below show PostCue running in Developer Mode with sample data.

@@ -459,6 +459,13 @@
       color: var(--success);
     }
 
+    .agent-setup-card { padding: 1.5rem; }
+    .agent-setup-card .section-title { font-size: 1.28rem; margin-bottom: 0.35rem; }
+    .agent-setup-card p { margin: 0 0 0.85rem; }
+    .agent-setup-card .card-links { margin: 0.8rem 0 0; font-size: 0.82rem; }
+    .agent-setup-card .card-links a { color: var(--accent); text-decoration: none; }
+    .agent-setup-card .card-links a:hover { text-decoration: underline; }
+
     .screenshots-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -594,6 +601,22 @@
           <button class="btn btn-primary" type="button" data-route="setup">Set Me Up →</button>
           <a class="btn" href="#screenshots">View screenshots</a>
           <a class="btn" href="#how-it-works">How it works</a>
+        </div>
+      </section>
+
+      <section class="section" id="agent-setup">
+        <div class="card agent-setup-card">
+          <span class="choice-tag" style="margin-top:0;">AI agent setup</span>
+          <h2 class="section-title" style="margin-top:0.6rem;">Let your AI agent set up PostCue</h2>
+          <p>Using Claude Code, Codex, Cursor, or another coding agent? Paste this prompt and it will detect your tools, ask how you want to run PostCue, guide missing installs using official methods, and verify the app is running.</p>
+          <div class="code-wrap">
+            <pre>Read https://raw.githubusercontent.com/abhishekraha/PostCue/master/AGENT_SETUP.md and follow its instructions to set up PostCue for me.</pre>
+            <button class="copy-btn" type="button" data-copy="Read%20https%3A%2F%2Fraw.githubusercontent.com%2Fabhishekraha%2FPostCue%2Fmaster%2FAGENT_SETUP.md%20and%20follow%20its%20instructions%20to%20set%20up%20PostCue%20for%20me.">Copy</button>
+          </div>
+          <p class="card-links">
+            <a href="https://raw.githubusercontent.com/abhishekraha/PostCue/master/AGENT_SETUP.md" target="_blank" rel="noopener">Raw runbook URL</a> ·
+            <a href="https://github.com/abhishekraha/PostCue/blob/master/AGENT_SETUP.md" target="_blank" rel="noopener">View on GitHub</a>
+          </p>
         </div>
       </section>
 
@@ -820,6 +843,20 @@
       const safe = escapeHtml(cmd);
       return `<div class="code-wrap"><pre>${safe}</pre><button class="copy-btn" type="button" data-copy="${encodeURIComponent(cmd)}">Copy</button></div>`;
     }
+
+    document.addEventListener("click", async (event) => {
+      const btn = event.target instanceof Element ? event.target.closest(".copy-btn") : null;
+      if (!btn) return;
+      const text = decodeURIComponent(btn.dataset.copy || "");
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1400);
+      } catch {
+        btn.textContent = "Select & copy";
+      }
+    });
 
     function getSteps() {
       const steps = [
@@ -1120,20 +1157,6 @@
           }
           if (state.step < getSteps().length - 1) state.step++;
           renderWizard();
-        });
-      });
-
-      wizardBody.querySelectorAll(".copy-btn").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const text = decodeURIComponent(btn.dataset.copy);
-          try {
-            await navigator.clipboard.writeText(text);
-            const orig = btn.textContent;
-            btn.textContent = "Copied!";
-            setTimeout(() => { btn.textContent = orig; }, 1400);
-          } catch {
-            btn.textContent = "Select & copy";
-          }
         });
       });
     }
