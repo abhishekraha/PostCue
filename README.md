@@ -15,6 +15,16 @@ All runtime data (databases, uploaded media, and rolling audit logs) lives under
 
 To publish updates on GitHub Pages: **Settings → Pages → Build and deployment → Deploy from a branch**, select your branch and `/docs` folder, then save.
 
+## Screenshots
+
+A quick look at PostCue running in Mock Mode with sample data.
+
+| Schedule & preview | Calendar & accounts |
+| --- | --- |
+| ![PostCue Schedule Post dashboard with image upload, caption templates, live preview, and time presets](docs/screenshots/app-schedule.webp) | ![PostCue Admin calendar view with color-coded posts and connected accounts](docs/screenshots/app-calendar.webp) |
+| **Settings, backup & export** | **One-time account connection** |
+| ![PostCue App Settings modal with Mock Mode, Meta OAuth fields, backup, and CSV export](docs/screenshots/app-settings.webp) | ![PostCue first-run account connection screen with local password protection](docs/screenshots/app-onboarding.webp) |
+
 ## Key Features
 
 - **Two Connection Modes:**
