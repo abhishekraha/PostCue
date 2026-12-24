@@ -1,34 +1,58 @@
 # PostCue
 
-PostCue is a self-hosted, zero-DB-ops Instagram post scheduler MVP built with FastAPI, async SQLite (WAL mode) + Alembic migrations, pluggable storage/publisher interfaces (Instagram Graph API `v27.0` with mock mode enabled by default), and an embedded or standalone polling worker.
+PostCue is a self-hosted, zero-DB-ops Instagram post scheduler built with FastAPI, async SQLite (WAL mode) + Alembic migrations, pluggable storage/publisher interfaces (Playwright browser login for personal/creator accounts **or** official Instagram Graph API `v27.0`), and an embedded or standalone polling worker.
 
-All runtime data (database and uploaded media) lives under `./data/`.
+All runtime data (databases, uploaded media, and rolling audit logs) lives under `./data/` (gitignored).
+
+## Interactive Documentation & "Set Me Up" Wizard (GitHub Pages)
+
+A self-contained GitHub Pages site lives in [`docs/index.html`](docs/index.html) featuring:
+- **Overview** — what PostCue is, what it does, and how it works.
+- **Set Me Up (`#setup`)** — a step-by-step interactive wizard that tailors exact copy-paste commands for `uv`, Python `venv`, or Docker (Compose / `docker run`), and for Browser Login or Meta OAuth (with a light/dark mode toggle).
+
+To publish it on GitHub Pages: go to **Settings → Pages → Build and deployment**, set **Source** to *Deploy from a branch*, select your branch and `/docs` folder, then save.
+
+## Key Features
+
+- **Two Connection Modes:**
+  - **Personal / Creator (Browser Login):** one-time visible Chromium login via Playwright (`requirements-browser.txt`). No Meta Developer App or public image URL required. Session cookies are Fernet-encrypted in SQLite. (Does not auto-renew; reconnect when Instagram expires or revokes the session.)
+  - **Business / Creator (Meta OAuth):** official Graph API with tokens valid up to 60 days and automatic renewal inside `TOKEN_REFRESH_WINDOW_DAYS` (default 7 days).
+- **Smart Image Uploads:** accepts JPEG, PNG, and WebP. True JPEGs are stored byte-for-byte untouched; PNG and WebP auto-convert to RGB JPEG (`quality=95, subsampling=0`, flattening transparency onto a white background) and show a warning before and after upload.
+- **Local Password Lock Screen:** optional per-account local PostCue password (independent of your Instagram password) protecting edits, scheduling, and workspace access.
+- **Creator Workflow:** Schedule & Draft modes, quick time presets, reusable caption/hashtag templates, List & Calendar views, Publish Attempt History, CSV export, and JSON backup download.
+- **Audit Logging & Log Rotation:** structured audit logs write to `data/logs/postcue.log` (configurable via `LOG_FILE`), rotating automatically on startup, at midnight, and at 5 MB (retaining 14 archives). Records HTTP requests, unlocks/auth denials, account changes, media uploads/conversions, drafts/schedules, publish attempts, and workspace switches — never passwords, tokens, or secrets.
 
 ## Configuration & `FERNET_KEY`
 
-PostCue encrypts stored access tokens using Fernet and fails fast on startup if `FERNET_KEY` is missing or invalid.
+PostCue encrypts stored tokens and browser sessions using Fernet and fails fast on startup if `FERNET_KEY` is missing or invalid.
 
-Generate a key:
+- **First-time local setup:** pass `--auto-setup` to automatically create `.env` with a fresh `FERNET_KEY` and all default settings (if missing) before starting:
+
+```bash
+python -m app.main --auto-setup
+```
+
+- **Manual key generation:** generate a key anytime with:
 
 ```bash
 python -m app.security generate-key
 ```
 
-Provide `FERNET_KEY` using any of the following:
+You can also provide `FERNET_KEY` via an OS/container environment variable (`FERNET_KEY=...`) or a secret-retrieval wrapper before startup.
 
-- A `.env` file (copy `.env.example` to `.env` and fill in `FERNET_KEY=...`)
-- An OS or container environment variable (`FERNET_KEY=...`)
-- A secret-retrieval wrapper that injects `FERNET_KEY` into the process environment before startup
-
-By default, `MOCK_PUBLISH=true` and `ENABLE_EMBEDDED_WORKER=true`.
+By default, `ENABLE_EMBEDDED_WORKER=true`.
 
 ## Running Locally
 
-### Option 1: `uv` (recommended self-contained environment)
+### Option 1: `uv`
 
 ```bash
 uv venv
 uv pip install -r requirements.txt
+# Optional, for Personal / Creator browser login:
+uv pip install -r requirements-browser.txt
+uv run playwright install chromium
+
 uv run uvicorn app.main:app --reload
 ```
 
@@ -40,7 +64,11 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# Development server with auto-reload
+# Optional, for Personal / Creator browser login:
+pip install -r requirements-browser.txt
+playwright install chromium
+
+# Development server with auto-reload (Windows Playwright works via ProactorEventLoop thread)
 uvicorn app.main:app --reload
 
 # Direct execution
@@ -75,11 +103,27 @@ Ensure `FERNET_KEY` is set in `.env` (or your shell environment), then run:
 docker compose up --build
 ```
 
+> **Note:** Inside headless Docker containers, use **Import Saved Session** (under *Advanced connection options*) for browser-based accounts, or use official Meta OAuth.
+
 ## Key URLs
 
-- `/` — Minimal plain HTML/JS test UI
+- `/` — PostCue Dashboard (Schedule & Admin views)
 - `/docs` — Interactive OpenAPI / Swagger documentation
-- `/api/health` — Health check endpoint
+- `/api/health` — Health check & active mode endpoint
+
+## Mock Mode (For Developers & Testing)
+
+For local development or testing without connecting a real Instagram account, enable **Mock Mode** (`MOCK_PUBLISH=true` in `.env` or toggled inside **Settings**). Mock Mode uses a completely separate SQLite database and media directory so real accounts and posts never appear in your test workspace:
+
+- Live: `data/postcue.db` + `data/media/`
+- Mock: `data/postcue_mock.db` + `data/media_mock/`
+
+## Running Tests
+
+```bash
+.venv\Scripts\python.exe -m pytest   # Windows PowerShell
+# or: pytest
+```
 
 ## Roadmap & License
 
