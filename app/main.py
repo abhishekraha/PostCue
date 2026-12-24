@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import json
 from contextlib import asynccontextmanager
-from io import BytesIO
+from datetime import timedelta
+from io import BytesIO, StringIO
 from pathlib import Path
 from urllib.parse import urlencode
 from typing import AsyncGenerator
 
 import uvicorn
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from PIL import Image, UnidentifiedImageError
@@ -19,7 +22,23 @@ from sqlalchemy.orm import selectinload
 
 from app.config import Settings, ensure_data_dirs, get_settings
 from app.db import check_db_health, create_db_engine, create_session_maker, run_migrations
-from app.models import MediaAsset, PostStatus, ScheduledPost, SocialAccount, new_uuid, utcnow
+from app.models import (
+    AccountType,
+    AppSetting,
+    CaptionTemplate,
+    MediaAsset,
+    PostStatus,
+    ScheduledPost,
+    SocialAccount,
+    new_uuid,
+    utcnow,
+)
+from app.publishers.base import TerminalPublishError
+from app.publishers.browser import (
+    BrowserPublisher,
+    BrowserPublisherUnavailableError,
+    validate_storage_state_json,
+)
 from app.oauth import (
     InstagramOAuthClient,
     OAuthError,
@@ -32,6 +51,12 @@ from app.schemas import (
     AccountCreate,
     AccountResponse,
     AccountUpdate,
+    AppSettingsResponse,
+    AppSettingsUpdate,
+    BrowserLoginRequest,
+    BrowserSessionImportRequest,
+    CaptionTemplateCreate,
+    CaptionTemplateResponse,
     HealthResponse,
     MediaAssetResponse,
     PostCreate,
@@ -40,9 +65,9 @@ from app.schemas import (
     PostUpdate,
     local_to_utc,
 )
-from app.security import TokenCipher
+from app.security import TokenCipher, hash_local_password, verify_local_password
 from app.storage import LocalStorage, StorageProvider
-from app.worker import run_worker_loop
+from app.worker import process_claimed_post, run_worker_loop, try_claim_post
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -69,6 +94,75 @@ def get_oauth_client_dep(request: Request) -> InstagramOAuthClient:
     return request.app.state.oauth_client
 
 
+def get_browser_publisher_dep(request: Request) -> BrowserPublisher:
+    return request.app.state.browser_publisher
+
+
+async def _apply_persisted_settings(
+    session_maker,
+    cfg: Settings,
+    cipher: TokenCipher,
+) -> None:
+    """Apply any UI-saved overrides from `app_settings` onto `cfg`."""
+    async with session_maker() as session:
+        rows = (await session.execute(select(AppSetting))).scalars().all()
+    for row in rows:
+        if row.value is None:
+            continue
+        raw = cipher.decrypt(row.value) if row.is_secret else row.value
+        if raw is None:
+            continue
+        if row.key == "mock_publish":
+            cfg.mock_publish = raw.lower() in {"1", "true", "yes"}
+        elif row.key == "meta_app_id":
+            cfg.meta_app_id = raw
+        elif row.key == "meta_app_secret":
+            cfg.meta_app_secret = raw
+        elif row.key == "public_base_url":
+            cfg.public_base_url = raw
+        elif row.key == "meta_oauth_redirect_uri":
+            cfg.meta_oauth_redirect_uri = raw
+
+
+def _serialize_app_settings(cfg: Settings) -> AppSettingsResponse:
+    return AppSettingsResponse(
+        mock_publish=cfg.mock_publish,
+        meta_app_id=cfg.meta_app_id,
+        has_meta_app_secret=bool(cfg.meta_app_secret),
+        public_base_url=cfg.public_base_url,
+        meta_oauth_redirect_uri=cfg.meta_oauth_redirect_uri,
+    )
+
+
+def _serialize_account(account: SocialAccount) -> AccountResponse:
+    return AccountResponse(
+        id=account.id,
+        handle=account.handle,
+        account_type=account.account_type,
+        ig_user_id=account.ig_user_id,
+        token_expires_at=account.token_expires_at,
+        token_validity_days=account.token_validity_days,
+        auto_renew_token=account.auto_renew_token,
+        has_local_password=bool(account.local_password_hash),
+        created_at=account.created_at,
+    )
+
+
+def _require_local_password(account: SocialAccount, provided_password: str | None) -> None:
+    if not account.local_password_hash:
+        return
+    if not provided_password:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Local password required for account {account.handle}.",
+        )
+    if not verify_local_password(provided_password, account.local_password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Incorrect local password for account {account.handle}.",
+        )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or get_settings()
 
@@ -81,6 +175,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         engine = create_db_engine(app_settings.database_url)
         session_maker = create_session_maker(engine)
+        await _apply_persisted_settings(session_maker, app_settings, cipher)
         storage = LocalStorage(app_settings.media_dir)
         publisher = GraphApiPublisher(
             mock_publish=app_settings.mock_publish,
@@ -88,6 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             base_url=app_settings.ig_graph_api_base_url,
         )
         oauth_client = InstagramOAuthClient(app_settings)
+        browser_publisher = BrowserPublisher(mock_publish=app_settings.mock_publish)
 
         app.state.settings = app_settings
         app.state.cipher = cipher
@@ -96,6 +192,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.storage = storage
         app.state.publisher = publisher
         app.state.oauth_client = oauth_client
+        app.state.browser_publisher = browser_publisher
 
         stop_event = asyncio.Event()
         worker_task: asyncio.Task | None = None
@@ -141,7 +238,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         index_path = STATIC_DIR / "index.html"
         if not index_path.exists():
             raise HTTPException(status_code=404, detail="UI not found")
-        return FileResponse(index_path, media_type="text/html")
+        return FileResponse(
+            index_path,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
 
     @app.get("/api/health", response_model=HealthResponse, tags=["health"])
     async def health(
@@ -151,10 +252,144 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db_ok = await check_db_health(session)
         return HealthResponse(status="ok" if db_ok else "error", db_ok=db_ok, mock_publish=cfg.mock_publish)
 
+    @app.get("/api/stats", tags=["health"])
+    async def get_stats(session: AsyncSession = Depends(get_session)) -> dict:
+        now = utcnow()
+        week_ago = now - timedelta(days=7)
+        posts = (await session.execute(select(ScheduledPost))).scalars().all()
+        accounts_count = len((await session.execute(select(SocialAccount.id))).scalars().all())
+        media_count = len((await session.execute(select(MediaAsset.id))).scalars().all())
+        templates_count = len((await session.execute(select(CaptionTemplate.id))).scalars().all())
+
+        by_status: dict[str, int] = {}
+        published_last_7d = 0
+        for p in posts:
+            by_status[p.status] = by_status.get(p.status, 0) + 1
+            if p.status == PostStatus.PUBLISHED.value and p.updated_at:
+                upd = p.updated_at if p.updated_at.tzinfo else p.updated_at.replace(tzinfo=now.tzinfo)
+                if upd >= week_ago:
+                    published_last_7d += 1
+
+        published = by_status.get(PostStatus.PUBLISHED.value, 0)
+        failed = by_status.get(PostStatus.FAILED_RETRYABLE.value, 0) + by_status.get(
+            PostStatus.FAILED_TERMINAL.value, 0
+        )
+        total_terminal = published + failed
+        success_rate = round((published / total_terminal) * 100, 1) if total_terminal else 100.0
+        return {
+            "accounts": accounts_count,
+            "media_assets": media_count,
+            "templates": templates_count,
+            "total_posts": len(posts),
+            "scheduled": by_status.get(PostStatus.SCHEDULED.value, 0),
+            "drafts": by_status.get(PostStatus.DRAFT.value, 0),
+            "published": published,
+            "failed": failed,
+            "cancelled": by_status.get(PostStatus.CANCELLED.value, 0),
+            "published_last_7d": published_last_7d,
+            "success_rate_pct": success_rate,
+        }
+
+    @app.get("/api/backup.json", tags=["settings"])
+    async def export_backup(session: AsyncSession = Depends(get_session)) -> Response:
+        accounts = (await session.execute(select(SocialAccount))).scalars().all()
+        templates = (await session.execute(select(CaptionTemplate))).scalars().all()
+        posts = (await session.execute(select(ScheduledPost))).scalars().all()
+        payload = {
+            "exported_at": utcnow().isoformat(),
+            "accounts": [
+                {
+                    "id": a.id,
+                    "handle": a.handle,
+                    "account_type": a.account_type,
+                    "ig_user_id": a.ig_user_id,
+                    "token_validity_days": a.token_validity_days,
+                    "auto_renew_token": a.auto_renew_token,
+                    "has_local_password": bool(a.local_password_hash),
+                }
+                for a in accounts
+            ],
+            "templates": [
+                {"id": t.id, "name": t.name, "content": t.content}
+                for t in templates
+            ],
+            "posts": [
+                {
+                    "id": p.id,
+                    "account_id": p.account_id,
+                    "media_asset_id": p.media_asset_id,
+                    "caption": p.caption,
+                    "scheduled_at": p.scheduled_at.isoformat() if p.scheduled_at else None,
+                    "user_timezone": p.user_timezone,
+                    "status": p.status,
+                    "ig_media_id": p.ig_media_id,
+                    "retry_count": p.retry_count,
+                }
+                for p in posts
+            ],
+        }
+        return Response(
+            content=json.dumps(payload, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="postcue-backup.json"'},
+        )
+
+    @app.get("/api/settings", response_model=AppSettingsResponse, tags=["settings"])
+    async def get_app_settings(
+        cfg: Settings = Depends(get_settings_dep),
+    ) -> AppSettingsResponse:
+        return _serialize_app_settings(cfg)
+
+    @app.patch("/api/settings", response_model=AppSettingsResponse, tags=["settings"])
+    async def update_app_settings(
+        payload: AppSettingsUpdate,
+        request: Request,
+        session: AsyncSession = Depends(get_session),
+        cfg: Settings = Depends(get_settings_dep),
+        cipher: TokenCipher = Depends(get_cipher_dep),
+    ) -> AppSettingsResponse:
+        updates: dict[str, tuple[str, bool]] = {}
+        if payload.mock_publish is not None:
+            cfg.mock_publish = payload.mock_publish
+            updates["mock_publish"] = ("true" if payload.mock_publish else "false", False)
+        if payload.meta_app_id is not None:
+            cfg.meta_app_id = payload.meta_app_id.strip()
+            updates["meta_app_id"] = (cfg.meta_app_id, False)
+        if payload.meta_app_secret is not None and payload.meta_app_secret.strip():
+            secret = payload.meta_app_secret.strip()
+            cfg.meta_app_secret = secret
+            encrypted = cipher.encrypt(secret) or ""
+            updates["meta_app_secret"] = (encrypted, True)
+        if payload.public_base_url is not None:
+            cfg.public_base_url = payload.public_base_url.strip() or "http://localhost:8000"
+            updates["public_base_url"] = (cfg.public_base_url, False)
+        if payload.meta_oauth_redirect_uri is not None:
+            cfg.meta_oauth_redirect_uri = payload.meta_oauth_redirect_uri.strip()
+            updates["meta_oauth_redirect_uri"] = (cfg.meta_oauth_redirect_uri, False)
+
+        for key, (stored_value, is_secret) in updates.items():
+            existing = await session.get(AppSetting, key)
+            if existing is not None:
+                existing.value = stored_value
+                existing.is_secret = is_secret
+                existing.updated_at = utcnow()
+            else:
+                session.add(AppSetting(key=key, value=stored_value, is_secret=is_secret))
+        await session.commit()
+
+        # Hot-reload publisher & OAuth client without requiring restart
+        request.app.state.publisher.mock_publish = cfg.mock_publish
+        request.app.state.publisher.publisher_type = (
+            "graph_api_mock" if cfg.mock_publish else "graph_api"
+        )
+        request.app.state.oauth_client = InstagramOAuthClient(cfg)
+        request.app.state.browser_publisher.mock_publish = cfg.mock_publish
+        return _serialize_app_settings(cfg)
+
     @app.get("/api/accounts", response_model=list[AccountResponse], tags=["accounts"])
-    async def list_accounts(session: AsyncSession = Depends(get_session)) -> list[SocialAccount]:
+    async def list_accounts(session: AsyncSession = Depends(get_session)) -> list[AccountResponse]:
         result = await session.execute(select(SocialAccount).order_by(SocialAccount.created_at.desc()))
-        return list(result.scalars().all())
+        return [_serialize_account(a) for a in result.scalars().all()]
 
     @app.post(
         "/api/accounts",
@@ -166,13 +401,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         payload: AccountCreate,
         session: AsyncSession = Depends(get_session),
         cipher: TokenCipher = Depends(get_cipher_dep),
-    ) -> SocialAccount:
+    ) -> AccountResponse:
         encrypted = cipher.encrypt(payload.access_token) if payload.access_token else None
+        password_hash = hash_local_password(payload.local_password) if payload.local_password else None
         account = SocialAccount(
             handle=payload.handle.strip(),
             account_type=payload.account_type.value,
             ig_user_id=payload.ig_user_id.strip() if payload.ig_user_id else None,
             encrypted_access_token=encrypted,
+            local_password_hash=password_hash,
             token_expires_at=payload.token_expires_at,
             token_validity_days=payload.token_validity_days,
             auto_renew_token=payload.auto_renew_token,
@@ -180,7 +417,95 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session.add(account)
         await session.commit()
         await session.refresh(account)
-        return account
+        return _serialize_account(account)
+
+    @app.post(
+        "/api/accounts/browser/login",
+        response_model=AccountResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["accounts"],
+    )
+    async def browser_login_account(
+        payload: BrowserLoginRequest,
+        session: AsyncSession = Depends(get_session),
+        cipher: TokenCipher = Depends(get_cipher_dep),
+        browser_publisher: BrowserPublisher = Depends(get_browser_publisher_dep),
+    ) -> AccountResponse:
+        try:
+            login_result = await browser_publisher.capture_login_session(
+                handle_hint=payload.handle_hint,
+                timeout_seconds=payload.timeout_seconds,
+            )
+        except BrowserPublisherUnavailableError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+        except TerminalPublishError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+        handle = f"@{login_result.username.lstrip('@')}"
+        encrypted_state = cipher.encrypt(login_result.storage_state_json)
+        password_hash = hash_local_password(payload.local_password) if payload.local_password else None
+        existing = (
+            await session.execute(
+                select(SocialAccount).where(
+                    SocialAccount.account_type == AccountType.PERSONAL_BROWSER.value,
+                    SocialAccount.ig_user_id == login_result.ig_user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            existing.handle = handle
+            existing.encrypted_access_token = encrypted_state
+            existing.auto_renew_token = False
+            if password_hash is not None:
+                existing.local_password_hash = password_hash
+            account = existing
+        else:
+            account = SocialAccount(
+                handle=handle,
+                account_type=AccountType.PERSONAL_BROWSER.value,
+                ig_user_id=login_result.ig_user_id,
+                encrypted_access_token=encrypted_state,
+                local_password_hash=password_hash,
+                auto_renew_token=False,
+            )
+            session.add(account)
+        await session.commit()
+        await session.refresh(account)
+        return _serialize_account(account)
+
+    @app.post(
+        "/api/accounts/browser/session",
+        response_model=AccountResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["accounts"],
+    )
+    async def import_browser_session(
+        payload: BrowserSessionImportRequest,
+        session: AsyncSession = Depends(get_session),
+        cipher: TokenCipher = Depends(get_cipher_dep),
+    ) -> AccountResponse:
+        try:
+            _, ds_user_id = validate_storage_state_json(payload.storage_state_json)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+        handle = f"@{payload.handle.strip().lstrip('@')}"
+        encrypted_state = cipher.encrypt(payload.storage_state_json)
+        password_hash = hash_local_password(payload.local_password) if payload.local_password else None
+        ig_user_id = ds_user_id or None
+
+        account = SocialAccount(
+            handle=handle,
+            account_type=AccountType.PERSONAL_BROWSER.value,
+            ig_user_id=ig_user_id,
+            encrypted_access_token=encrypted_state,
+            local_password_hash=password_hash,
+            auto_renew_token=False,
+        )
+        session.add(account)
+        await session.commit()
+        await session.refresh(account)
+        return _serialize_account(account)
 
     @app.get("/api/accounts/oauth/start", tags=["accounts"])
     async def oauth_start(
@@ -264,31 +589,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         qs = urlencode({"oauth": "success", "handle": handle})
         return RedirectResponse(url=f"/?{qs}", status_code=status.HTTP_302_FOUND)
 
+    @app.post("/api/accounts/{account_id}/unlock", tags=["accounts"])
+    async def unlock_account(
+        account_id: str,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
+        session: AsyncSession = Depends(get_session),
+    ) -> dict:
+        account = await session.get(SocialAccount, account_id)
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account not found")
+        _require_local_password(account, x_account_password)
+        return {"ok": True, "account_id": account.id}
+
     @app.patch("/api/accounts/{account_id}", response_model=AccountResponse, tags=["accounts"])
     async def update_account(
         account_id: str,
         payload: AccountUpdate,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
         session: AsyncSession = Depends(get_session),
-    ) -> SocialAccount:
+    ) -> AccountResponse:
         account = await session.get(SocialAccount, account_id)
         if account is None:
             raise HTTPException(status_code=404, detail="Account not found")
+        _require_local_password(account, x_account_password)
         if payload.token_validity_days is not None:
             account.token_validity_days = payload.token_validity_days
         if payload.auto_renew_token is not None:
             account.auto_renew_token = payload.auto_renew_token
+        if payload.local_password is not None:
+            account.local_password_hash = hash_local_password(payload.local_password)
         await session.commit()
         await session.refresh(account)
-        return account
+        return _serialize_account(account)
 
     @app.delete("/api/accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["accounts"])
     async def delete_account(
         account_id: str,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
         session: AsyncSession = Depends(get_session),
     ) -> Response:
         account = await session.get(SocialAccount, account_id)
         if account is None:
             raise HTTPException(status_code=404, detail="Account not found")
+        _require_local_password(account, x_account_password)
         try:
             await session.delete(account)
             await session.commit()
@@ -381,6 +724,123 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Media file missing from storage")
         return FileResponse(path, media_type=asset.mime_type, filename=asset.filename)
 
+    @app.get("/api/media", response_model=list[MediaAssetResponse], tags=["media"])
+    async def list_media(session: AsyncSession = Depends(get_session)) -> list[MediaAssetResponse]:
+        rows = (await session.execute(select(MediaAsset).order_by(MediaAsset.created_at.desc()))).scalars().all()
+        return [
+            MediaAssetResponse(
+                id=asset.id,
+                filename=asset.filename,
+                storage_key=asset.storage_key,
+                public_url=asset.public_url,
+                preview_url=f"/api/media/{asset.id}/file",
+                mime_type=asset.mime_type,
+                size_bytes=asset.size_bytes,
+                width=asset.width,
+                height=asset.height,
+                created_at=asset.created_at,
+            )
+            for asset in rows
+        ]
+
+    @app.delete("/api/media/{media_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["media"])
+    async def delete_media(
+        media_id: str,
+        session: AsyncSession = Depends(get_session),
+        storage: StorageProvider = Depends(get_storage_dep),
+    ) -> Response:
+        asset = await session.get(MediaAsset, media_id)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Media asset not found")
+        storage_key = asset.storage_key
+        try:
+            await session.delete(asset)
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot delete media asset used by an existing post.",
+            )
+        await storage.delete(storage_key)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/api/templates", response_model=list[CaptionTemplateResponse], tags=["templates"])
+    async def list_templates(session: AsyncSession = Depends(get_session)) -> list[CaptionTemplate]:
+        result = await session.execute(select(CaptionTemplate).order_by(CaptionTemplate.created_at.desc()))
+        return list(result.scalars().all())
+
+    @app.post(
+        "/api/templates",
+        response_model=CaptionTemplateResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["templates"],
+    )
+    async def create_template(
+        payload: CaptionTemplateCreate,
+        session: AsyncSession = Depends(get_session),
+    ) -> CaptionTemplate:
+        tmpl = CaptionTemplate(name=payload.name.strip(), content=payload.content)
+        session.add(tmpl)
+        await session.commit()
+        await session.refresh(tmpl)
+        return tmpl
+
+    @app.delete("/api/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["templates"])
+    async def delete_template(
+        template_id: str,
+        session: AsyncSession = Depends(get_session),
+    ) -> Response:
+        tmpl = await session.get(CaptionTemplate, template_id)
+        if tmpl is None:
+            raise HTTPException(status_code=404, detail="Template not found")
+        await session.delete(tmpl)
+        await session.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/api/posts/export.csv", tags=["posts"])
+    async def export_posts_csv(session: AsyncSession = Depends(get_session)) -> Response:
+        stmt = (
+            select(ScheduledPost)
+            .options(selectinload(ScheduledPost.account))
+            .order_by(ScheduledPost.scheduled_at.asc())
+        )
+        posts = (await session.execute(stmt)).scalars().all()
+        buf = StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "id",
+                "account_handle",
+                "status",
+                "caption",
+                "scheduled_at",
+                "user_timezone",
+                "ig_media_id",
+                "retry_count",
+                "last_error",
+            ]
+        )
+        for p in posts:
+            writer.writerow(
+                [
+                    p.id,
+                    p.account.handle if p.account else "",
+                    p.status,
+                    p.caption,
+                    p.scheduled_at.isoformat() if p.scheduled_at else "",
+                    p.user_timezone,
+                    p.ig_media_id or "",
+                    p.retry_count,
+                    p.last_error or "",
+                ]
+            )
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="postcue-schedule.csv"'},
+        )
+
     @app.get("/api/posts", response_model=list[PostResponse], tags=["posts"])
     async def list_posts(
         status_filter: PostStatus | None = Query(default=None, alias="status"),
@@ -415,15 +875,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def create_post(
         payload: PostCreate,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
         session: AsyncSession = Depends(get_session),
     ) -> ScheduledPost:
         account = await session.get(SocialAccount, payload.account_id)
         if account is None:
             raise HTTPException(status_code=404, detail="Account not found")
+        _require_local_password(account, x_account_password)
         media = await session.get(MediaAsset, payload.media_asset_id)
         if media is None:
             raise HTTPException(status_code=404, detail="Media asset not found")
 
+        initial_status = (
+            payload.status.value
+            if payload.status in {PostStatus.DRAFT, PostStatus.SCHEDULED}
+            else PostStatus.SCHEDULED.value
+        )
         scheduled_utc = local_to_utc(payload.scheduled_at, payload.user_timezone)
         post = ScheduledPost(
             account_id=payload.account_id,
@@ -431,7 +898,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             caption=payload.caption,
             scheduled_at=scheduled_utc,
             user_timezone=payload.user_timezone,
-            status=PostStatus.SCHEDULED.value,
+            status=initial_status,
         )
         session.add(post)
         await session.commit()
@@ -442,11 +909,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def update_post(
         post_id: str,
         payload: PostUpdate,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
         session: AsyncSession = Depends(get_session),
     ) -> ScheduledPost:
         post = await session.get(ScheduledPost, post_id)
         if post is None:
             raise HTTPException(status_code=404, detail="Post not found")
+        account = await session.get(SocialAccount, post.account_id)
+        if account is not None:
+            _require_local_password(account, x_account_password)
         if post.status not in {PostStatus.DRAFT.value, PostStatus.SCHEDULED.value}:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -459,6 +930,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             post.user_timezone = payload.user_timezone
         if payload.scheduled_at is not None:
             post.scheduled_at = local_to_utc(payload.scheduled_at, post.user_timezone)
+        if payload.status is not None and payload.status in {PostStatus.DRAFT, PostStatus.SCHEDULED}:
+            post.status = payload.status.value
         post.updated_at = utcnow()
         await session.commit()
         await session.refresh(post)
@@ -467,11 +940,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/posts/{post_id}/cancel", response_model=PostResponse, tags=["posts"])
     async def cancel_post(
         post_id: str,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
         session: AsyncSession = Depends(get_session),
     ) -> ScheduledPost:
         post = await session.get(ScheduledPost, post_id)
         if post is None:
             raise HTTPException(status_code=404, detail="Post not found")
+        account = await session.get(SocialAccount, post.account_id)
+        if account is not None:
+            _require_local_password(account, x_account_password)
         if post.status != PostStatus.SCHEDULED.value:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -482,6 +959,110 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await session.commit()
         await session.refresh(post)
         return post
+
+    @app.post("/api/posts/{post_id}/publish-now", response_model=PostResponse, tags=["posts"])
+    async def publish_post_now(
+        post_id: str,
+        request: Request,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
+        session: AsyncSession = Depends(get_session),
+    ) -> ScheduledPost:
+        post = await session.get(ScheduledPost, post_id)
+        if post is None:
+            raise HTTPException(status_code=404, detail="Post not found")
+        account = await session.get(SocialAccount, post.account_id)
+        if account is not None:
+            _require_local_password(account, x_account_password)
+        if post.status not in {
+            PostStatus.DRAFT.value,
+            PostStatus.SCHEDULED.value,
+            PostStatus.FAILED_RETRYABLE.value,
+            PostStatus.FAILED_TERMINAL.value,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot publish post in status {post.status}.",
+            )
+        now = utcnow()
+        post.status = PostStatus.SCHEDULED.value
+        post.scheduled_at = now
+        post.next_retry_at = None
+        post.last_error = None
+        post.updated_at = now
+        await session.commit()
+
+        claimed = await try_claim_post(request.app.state.session_maker, post_id, now)
+        if claimed:
+            await process_claimed_post(
+                request.app.state.session_maker,
+                post_id,
+                publisher=request.app.state.publisher,
+                browser_publisher=request.app.state.browser_publisher,
+                storage=request.app.state.storage,
+                cipher=request.app.state.cipher,
+                settings=request.app.state.settings,
+                now=now,
+            )
+        await session.refresh(post)
+        return post
+
+    @app.post("/api/posts/{post_id}/retry", response_model=PostResponse, tags=["posts"])
+    async def retry_post(
+        post_id: str,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
+        session: AsyncSession = Depends(get_session),
+    ) -> ScheduledPost:
+        post = await session.get(ScheduledPost, post_id)
+        if post is None:
+            raise HTTPException(status_code=404, detail="Post not found")
+        account = await session.get(SocialAccount, post.account_id)
+        if account is not None:
+            _require_local_password(account, x_account_password)
+        if post.status not in {PostStatus.FAILED_RETRYABLE.value, PostStatus.FAILED_TERMINAL.value}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Only FAILED posts can be retried (current status: {post.status}).",
+            )
+        now = utcnow()
+        post.status = PostStatus.SCHEDULED.value
+        post.scheduled_at = now
+        post.retry_count = 0
+        post.next_retry_at = None
+        post.last_error = None
+        post.updated_at = now
+        await session.commit()
+        await session.refresh(post)
+        return post
+
+    @app.post(
+        "/api/posts/{post_id}/duplicate",
+        response_model=PostResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["posts"],
+    )
+    async def duplicate_post(
+        post_id: str,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
+        session: AsyncSession = Depends(get_session),
+    ) -> ScheduledPost:
+        post = await session.get(ScheduledPost, post_id)
+        if post is None:
+            raise HTTPException(status_code=404, detail="Post not found")
+        account = await session.get(SocialAccount, post.account_id)
+        if account is not None:
+            _require_local_password(account, x_account_password)
+        copy = ScheduledPost(
+            account_id=post.account_id,
+            media_asset_id=post.media_asset_id,
+            caption=post.caption,
+            scheduled_at=utcnow(),
+            user_timezone=post.user_timezone,
+            status=PostStatus.DRAFT.value,
+        )
+        session.add(copy)
+        await session.commit()
+        await session.refresh(copy)
+        return copy
 
     return app
 

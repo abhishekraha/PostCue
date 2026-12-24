@@ -132,7 +132,8 @@ class InstagramOAuthClient:
 
         if not self.settings.meta_app_id or not self.settings.meta_app_secret:
             raise OAuthError(
-                "META_APP_ID and META_APP_SECRET must be set when MOCK_PUBLISH=false."
+                "Instagram login is not configured yet. Open Settings in the UI to enter your "
+                "Meta App ID & Secret, or switch to Mock Mode to test locally."
             )
         params = urlencode(
             {

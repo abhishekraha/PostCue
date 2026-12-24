@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config import Settings, ensure_data_dirs, get_settings
 from app.db import create_db_engine, create_session_maker, run_migrations
-from app.models import PostStatus, PublishAttempt, ScheduledPost, SocialAccount, utcnow
+from app.models import AccountType, PostStatus, PublishAttempt, ScheduledPost, SocialAccount, utcnow
 from app.oauth import (
     InstagramOAuthClient,
     OAuthError,
@@ -19,8 +19,10 @@ from app.oauth import (
     should_refresh_token,
 )
 from app.publishers.base import Publisher, TerminalPublishError, TransientPublishError
+from app.publishers.browser import BrowserPublisher
 from app.publishers.graph_api import GraphApiPublisher
 from app.security import TokenCipher
+from app.storage import LocalStorage, StorageProvider
 
 logger = logging.getLogger(__name__)
 
@@ -117,10 +119,12 @@ async def process_claimed_post(
     publisher: Publisher,
     cipher: TokenCipher,
     settings: Settings,
+    browser_publisher: BrowserPublisher | None = None,
+    storage: StorageProvider | None = None,
     now: datetime | None = None,
     container_poll_delay: float = 0.0,
 ) -> None:
-    """Execute the Graph API container -> poll -> publish flow for an already-claimed post."""
+    """Execute the container -> poll -> publish flow for an already-claimed post."""
     now_utc = _ensure_utc(now or utcnow())
     async with session_maker() as session:
         stmt = (
@@ -133,11 +137,24 @@ async def process_claimed_post(
             return
 
         attempt_number = post.retry_count + 1
+        account_type = post.account.account_type
         ig_user_id = post.account.ig_user_id or ""
         access_token = cipher.decrypt(post.account.encrypted_access_token)
-        image_url = post.media_asset.public_url or (
-            f"{settings.public_base_url.rstrip('/')}/api/media/{post.media_asset.id}/file"
+        is_browser = account_type == AccountType.PERSONAL_BROWSER.value
+        active_publisher: Publisher = (
+            (browser_publisher or BrowserPublisher(mock_publish=settings.mock_publish))
+            if is_browser
+            else publisher
         )
+        local_media_path: str | None = None
+        if is_browser:
+            media_storage = storage or LocalStorage(settings.media_dir)
+            local_media_path = str(media_storage.get_path(post.media_asset.storage_key))
+            image_url = local_media_path
+        else:
+            image_url = post.media_asset.public_url or (
+                f"{settings.public_base_url.rstrip('/')}/api/media/{post.media_asset.id}/file"
+            )
         caption = post.caption
         existing_container_id = post.ig_container_id
 
@@ -146,7 +163,7 @@ async def process_claimed_post(
         container_id = existing_container_id
         container_payload: dict = {"id": container_id, "reused": True}
         if not container_id:
-            container = await publisher.create_container(
+            container = await active_publisher.create_container(
                 ig_user_id=ig_user_id,
                 access_token=access_token,
                 image_url=image_url,
@@ -165,7 +182,7 @@ async def process_claimed_post(
         # Step 2: Poll container status until FINISHED
         status_result = None
         for poll_idx in range(5):
-            status_result = await publisher.check_container_status(
+            status_result = await active_publisher.check_container_status(
                 container_id=container_id,
                 access_token=access_token,
             )
@@ -196,11 +213,20 @@ async def process_claimed_post(
             )
             await session.commit()
 
-        published = await publisher.publish_container(
-            ig_user_id=ig_user_id,
-            access_token=access_token,
-            creation_id=container_id,
-        )
+        if isinstance(active_publisher, BrowserPublisher):
+            published = await active_publisher.publish_container(
+                ig_user_id=ig_user_id,
+                access_token=access_token,
+                creation_id=container_id,
+                local_media_path=local_media_path,
+                caption=caption,
+            )
+        else:
+            published = await active_publisher.publish_container(
+                ig_user_id=ig_user_id,
+                access_token=access_token,
+                creation_id=container_id,
+            )
 
         finished_at = _ensure_utc(now or utcnow())
         async with session_maker() as session:
@@ -219,7 +245,7 @@ async def process_claimed_post(
                 session,
                 post_id=post_id,
                 attempt_number=attempt_number,
-                publisher_type=publisher.publisher_type,
+                publisher_type=active_publisher.publisher_type,
                 status=PostStatus.PUBLISHED.value,
                 payload={
                     "container": container_payload,
@@ -256,7 +282,7 @@ async def process_claimed_post(
                 session,
                 post_id=post_id,
                 attempt_number=new_retry_count,
-                publisher_type=publisher.publisher_type,
+                publisher_type=active_publisher.publisher_type,
                 status=new_status,
                 payload={"error": str(exc), "details": exc.payload},
                 now_utc=now_utc,
@@ -280,7 +306,7 @@ async def process_claimed_post(
                 session,
                 post_id=post_id,
                 attempt_number=attempt_number,
-                publisher_type=publisher.publisher_type,
+                publisher_type=active_publisher.publisher_type,
                 status=PostStatus.FAILED_TERMINAL.value,
                 payload={"error": str(exc), "details": exc.payload},
                 now_utc=now_utc,
@@ -294,6 +320,8 @@ async def run_once(
     publisher: Publisher,
     cipher: TokenCipher,
     settings: Settings,
+    browser_publisher: BrowserPublisher | None = None,
+    storage: StorageProvider | None = None,
     now: datetime | None = None,
 ) -> int:
     """Claim and process all currently due posts once."""
@@ -306,6 +334,8 @@ async def run_once(
             publisher=publisher,
             cipher=cipher,
             settings=settings,
+            browser_publisher=browser_publisher,
+            storage=storage,
             now=current,
         )
     return len(claimed_ids)
@@ -326,6 +356,7 @@ async def refresh_expiring_tokens(
             (
                 await session.execute(
                     select(SocialAccount).where(
+                        SocialAccount.account_type == AccountType.PROFESSIONAL_API.value,
                         SocialAccount.auto_renew_token.is_(True),
                         SocialAccount.encrypted_access_token.is_not(None),
                         SocialAccount.token_expires_at.is_not(None),

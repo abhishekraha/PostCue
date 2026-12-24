@@ -36,11 +36,28 @@ class HealthResponse(BaseModel):
     mock_publish: bool
 
 
+class AppSettingsResponse(BaseModel):
+    mock_publish: bool
+    meta_app_id: str
+    has_meta_app_secret: bool
+    public_base_url: str
+    meta_oauth_redirect_uri: str
+
+
+class AppSettingsUpdate(BaseModel):
+    mock_publish: bool | None = None
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
+    public_base_url: str | None = None
+    meta_oauth_redirect_uri: str | None = None
+
+
 class AccountCreate(BaseModel):
     handle: str = Field(..., min_length=1, max_length=255)
     account_type: AccountType = AccountType.PROFESSIONAL_API
     ig_user_id: str | None = Field(default=None, max_length=128)
     access_token: str | None = None
+    local_password: str | None = Field(default=None, min_length=4, max_length=256)
     token_expires_at: datetime | None = None
     token_validity_days: int = Field(default=60, ge=1, le=60)
     auto_renew_token: bool = True
@@ -49,6 +66,19 @@ class AccountCreate(BaseModel):
 class AccountUpdate(BaseModel):
     token_validity_days: int | None = Field(default=None, ge=1, le=60)
     auto_renew_token: bool | None = None
+    local_password: str | None = Field(default=None, min_length=4, max_length=256)
+
+
+class BrowserLoginRequest(BaseModel):
+    handle_hint: str | None = Field(default=None, max_length=255)
+    local_password: str | None = Field(default=None, min_length=4, max_length=256)
+    timeout_seconds: int = Field(default=300, ge=30, le=900)
+
+
+class BrowserSessionImportRequest(BaseModel):
+    handle: str = Field(..., min_length=1, max_length=255)
+    storage_state_json: str = Field(..., min_length=2)
+    local_password: str | None = Field(default=None, min_length=4, max_length=256)
 
 
 class AccountResponse(BaseModel):
@@ -61,6 +91,7 @@ class AccountResponse(BaseModel):
     token_expires_at: datetime | None
     token_validity_days: int
     auto_renew_token: bool
+    has_local_password: bool = False
     created_at: datetime
 
 
@@ -85,6 +116,7 @@ class PostCreate(BaseModel):
     caption: str = Field(default="", max_length=2200)
     scheduled_at: datetime
     user_timezone: str = Field(default="UTC", min_length=1, max_length=100)
+    status: PostStatus = PostStatus.SCHEDULED
 
     @field_validator("user_timezone")
     @classmethod
@@ -96,6 +128,7 @@ class PostUpdate(BaseModel):
     caption: str | None = Field(default=None, max_length=2200)
     scheduled_at: datetime | None = None
     user_timezone: str | None = Field(default=None, min_length=1, max_length=100)
+    status: PostStatus | None = None
 
     @field_validator("user_timezone")
     @classmethod
@@ -138,3 +171,17 @@ class PostResponse(BaseModel):
 
 class PostDetailResponse(PostResponse):
     attempts: list[PublishAttemptResponse] = Field(default_factory=list)
+
+
+class CaptionTemplateCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    content: str = Field(..., min_length=1, max_length=2200)
+
+
+class CaptionTemplateResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    content: str
+    created_at: datetime

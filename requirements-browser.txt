@@ -1,0 +1,5 @@
+# Optional dependencies for Path A (local Playwright browser login & headless posting)
+# Install with:
+#   uv pip install -r requirements-browser.txt
+#   playwright install chromium
+playwright>=1.49,<2.0

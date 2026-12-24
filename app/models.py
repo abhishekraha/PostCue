@@ -18,6 +18,7 @@ def new_uuid() -> str:
 
 class AccountType(str, Enum):
     PROFESSIONAL_API = "PROFESSIONAL_API"
+    PERSONAL_BROWSER = "PERSONAL_BROWSER"
 
 
 class PostStatus(str, Enum):
@@ -46,6 +47,7 @@ class SocialAccount(Base):
     )
     ig_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     encrypted_access_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    local_password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     token_validity_days: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     auto_renew_token: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -93,7 +95,6 @@ class ScheduledPost(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
-
     account: Mapped[SocialAccount] = relationship(back_populates="posts")
     media_asset: Mapped[MediaAsset] = relationship()
     attempts: Mapped[list[PublishAttempt]] = relationship(
@@ -116,3 +117,23 @@ class PublishAttempt(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     post: Mapped[ScheduledPost] = relationship(back_populates="attempts")
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_secret: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class CaptionTemplate(Base):
+    __tablename__ = "caption_templates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
 import sys
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -48,6 +51,34 @@ class TokenCipher:
 def generate_fernet_key() -> str:
     """Return a newly generated URL-safe base64-encoded Fernet key."""
     return Fernet.generate_key().decode("utf-8")
+
+
+def hash_local_password(password: str) -> str:
+    """Hash a per-account local password using stdlib scrypt with a random salt."""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
+    return f"scrypt${salt.hex()}${digest.hex()}"
+
+
+def verify_local_password(password: str | None, stored_hash: str | None) -> bool:
+    """Verify a candidate local password in constant time.
+
+    Returns True if the account has no local password configured.
+    """
+    if not stored_hash:
+        return True
+    if not password:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 3 or parts[0] != "scrypt":
+        return False
+    try:
+        salt = bytes.fromhex(parts[1])
+        expected = bytes.fromhex(parts[2])
+    except ValueError:
+        return False
+    candidate = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
+    return hmac.compare_digest(candidate, expected)
 
 
 def main(argv: list[str] | None = None) -> int:
