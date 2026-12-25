@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -13,6 +14,7 @@ from typing import Any, TypeVar
 from uuid import uuid4
 
 from app.publishers.base import (
+    CommentReplyResult,
     ContainerResult,
     ContainerStatus,
     Publisher,
@@ -29,11 +31,31 @@ class BrowserPublisherUnavailableError(TerminalPublishError):
     """Raised when optional Playwright dependency is not installed."""
 
 
+class PostDeletedError(TerminalPublishError):
+    """Raised when an Instagram post URL no longer exists (deleted/removed)."""
+
+
+def _is_deleted_post_text(body_text: str) -> bool:
+    lowered = (body_text or "").lower()
+    return (
+        "sorry, this page isn't available" in lowered
+        or "the link you followed may be broken" in lowered
+        or "page may have been removed" in lowered
+    )
+
+
 @dataclass(frozen=True)
 class BrowserLoginResult:
     ig_user_id: str
     username: str
     storage_state_json: str
+
+
+def make_browser_comment_id(post_id: str, username: str, text: str, timestamp: str = "") -> str:
+    """Return a deterministic synthetic comment ID so repeated browser scans deduplicate cleanly."""
+    normalized = f"{post_id}|{(username or '').strip().lstrip('@').lower()}|{' '.join((text or '').split())}|{timestamp.strip()}"
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+    return f"br_{digest}"
 
 
 def validate_storage_state_json(storage_state_json: str) -> tuple[dict[str, Any], str]:
@@ -227,6 +249,7 @@ class BrowserPublisher(Publisher):
         creation_id: str,
         local_media_path: str | None = None,
         caption: str = "",
+        account_handle: str | None = None,
     ) -> PublishResult:
         if self.dev_mode:
             media_id = f"browser_media_{uuid4().hex[:12]}"
@@ -343,12 +366,35 @@ class BrowserPublisher(Publisher):
                     permalink: str | None = None
                     try:
                         link_el = dialog.locator("a[href*='/p/'], a[href*='/reel/']").first
+                        try:
+                            await link_el.wait_for(state="attached", timeout=4000)
+                        except Exception:
+                            pass
                         if await link_el.count() > 0:
                             href = await link_el.get_attribute("href", timeout=3000)
                             if href:
                                 permalink = href if href.startswith("http") else f"https://www.instagram.com{href}"
                     except Exception:
                         permalink = None
+
+                    if not permalink and re.search(r"/(?:p|reel)/([^/?#]+)/?", page.url or ""):
+                        permalink = page.url
+
+                    if not permalink and account_handle:
+                        clean_handle = account_handle.strip().lstrip("@")
+                        if clean_handle:
+                            try:
+                                profile_url = f"https://www.instagram.com/{clean_handle}/"
+                                logger.info("Browser publish: checking profile %s for new post permalink", profile_url)
+                                await page.goto(profile_url, wait_until="domcontentloaded", timeout=30000)
+                                await page.wait_for_timeout(2000)
+                                profile_link = page.locator("main a[href*='/p/'], main a[href*='/reel/']").first
+                                if await profile_link.count() > 0:
+                                    href = await profile_link.get_attribute("href", timeout=3000)
+                                    if href:
+                                        permalink = href if href.startswith("http") else f"https://www.instagram.com{href}"
+                            except Exception:
+                                permalink = None
 
                     media_id = f"browser_media_{uuid4().hex[:12]}"
                     if permalink:
@@ -379,3 +425,325 @@ class BrowserPublisher(Publisher):
                     await browser.close()
 
         return await _run_with_subprocess_support(_publish)
+
+    async def list_comments(
+        self,
+        *,
+        ig_post_url: str,
+        access_token: str | None,
+        post_id: str,
+    ) -> list[dict[str, Any]]:
+        """Read-only Playwright scan of visible root comments on a published Instagram post URL."""
+        if self.dev_mode:
+            return []
+        if not access_token:
+            raise TerminalPublishError(
+                "Browser session missing. Reconnect your Instagram account in the UI."
+            )
+        if not ig_post_url or not ig_post_url.startswith("http"):
+            raise TerminalPublishError("Valid Instagram post URL is required for browser comment scanning.")
+
+        try:
+            state, _ = validate_storage_state_json(access_token)
+        except ValueError as exc:
+            raise TerminalPublishError(
+                f"Invalid saved browser session; please reconnect your account. ({exc})"
+            ) from exc
+
+        async_playwright = _import_playwright()
+
+        async def _scan() -> list[dict[str, Any]]:
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=True)
+                context = await browser.new_context(storage_state=state, viewport={"width": 1280, "height": 900})
+                page = await context.new_page()
+                try:
+                    logger.info("Browser comment scan: opening %s", ig_post_url.split("?", 1)[0])
+                    await page.goto(ig_post_url, wait_until="domcontentloaded", timeout=45000)
+                    await page.wait_for_timeout(2500)
+                    if "/accounts/login" in page.url or "/challenge" in page.url:
+                        raise TerminalPublishError(
+                            "Instagram redirected to login or security checkpoint during comment scan. "
+                            "Stopping scan safely; please reconnect or verify your account manually."
+                        )
+
+                    body_text = await page.evaluate("() => (document.body && document.body.innerText) || ''")
+                    if _is_deleted_post_text(body_text):
+                        raise PostDeletedError(
+                            f"Instagram post {ig_post_url} appears to have been deleted."
+                        )
+
+                    raw_items = await page.evaluate(
+                        """() => {
+                            const results = [];
+                            const seen = new Set();
+                            const replyLeaves = Array.from(document.querySelectorAll('button, span, div')).filter(
+                                (el) => el.children.length === 0 && (el.textContent || '').trim() === 'Reply'
+                            );
+                            for (const replyEl of replyLeaves) {
+                                // Walk up to the smallest ancestor that contains both a timestamp and a user link.
+                                let container = replyEl.parentElement;
+                                for (let depth = 0; depth < 8 && container; depth++) {
+                                    if (
+                                        container.querySelector('time[datetime]') &&
+                                        container.querySelector('a[href^="/"]')
+                                    ) {
+                                        break;
+                                    }
+                                    container = container.parentElement;
+                                }
+                                if (!container) continue;
+                                const timeEl = container.querySelector('time[datetime]');
+                                const dt = timeEl ? (timeEl.getAttribute('datetime') || '') : '';
+                                const timeText = timeEl ? (timeEl.textContent || '').trim() : '';
+
+                                // Prefer a text user link (skip avatar-only <a><img></a> links).
+                                const userLinks = Array.from(container.querySelectorAll('a[href^="/"]'));
+                                const textUserLink = userLinks.find((a) => (a.textContent || '').trim().length > 0);
+                                const username = textUserLink
+                                    ? (textUserLink.textContent || '').trim().replace(/^@+/, '')
+                                    : '';
+                                if (!username) continue;
+
+                                const ignored = new Set([
+                                    username,
+                                    timeText,
+                                    'Reply',
+                                    'See translation',
+                                    'View replies',
+                                    'Hide replies',
+                                    'Edited',
+                                    'Like',
+                                    'Liked',
+                                ]);
+                                const leafSpans = Array.from(container.querySelectorAll('span'))
+                                    .filter((s) => s.children.length === 0)
+                                    .map((s) => (s.textContent || '').trim())
+                                    .filter(
+                                        (txt) =>
+                                            txt &&
+                                            txt !== '\\u00a0' &&
+                                            !ignored.has(txt) &&
+                                            !/^\\d+\\s*(?:[smhdw]|like|likes|reply|replies)$/i.test(txt) &&
+                                            txt.length <= 2200
+                                    );
+                                const text = leafSpans[0] || '';
+                                if (!text) continue;
+
+                                const key = `${username}|${text}|${dt}`;
+                                if (seen.has(key)) continue;
+                                seen.add(key);
+                                results.push({ username, text, timestamp: dt });
+                            }
+                            return results;
+                        }"""
+                    )
+                    comments: list[dict[str, Any]] = []
+                    for item in raw_items or []:
+                        username = str(item.get("username") or "").strip().lstrip("@")
+                        text = str(item.get("text") or "").strip()
+                        ts = str(item.get("timestamp") or "").strip()
+                        if not username or not text:
+                            continue
+                        comments.append(
+                            {
+                                "id": make_browser_comment_id(post_id, username, text, ts),
+                                "username": username,
+                                "text": text,
+                                "timestamp": ts or None,
+                                "replies": [],
+                            }
+                        )
+                    logger.info("Browser comment scan: extracted %d comment(s) from post_id=%s", len(comments), post_id)
+                    return comments
+                except TerminalPublishError:
+                    raise
+                except Exception as exc:
+                    msg = str(exc).strip() or exc.__class__.__name__
+                    raise TransientPublishError(f"Browser comment scan error: {msg}") from exc
+                finally:
+                    await browser.close()
+
+        return await _run_with_subprocess_support(_scan)
+
+    async def reply_to_comment(
+        self,
+        *,
+        ig_post_url: str,
+        access_token: str | None,
+        ig_comment_id: str,
+        message: str,
+        author_username: str | None = None,
+        comment_text: str | None = None,
+    ) -> CommentReplyResult:
+        """Post a threaded comment reply via headless Playwright using the saved Instagram session."""
+        clean_message = (message or "").strip()
+        if not clean_message:
+            raise TerminalPublishError("Reply text cannot be empty.")
+        if self.dev_mode:
+            reply_id = f"br_reply_dev_{uuid4().hex[:12]}"
+            return CommentReplyResult(
+                reply_id=reply_id,
+                raw_payload={"id": reply_id, "dev": True, "mode": "browser", "comment_id": ig_comment_id},
+            )
+        if not access_token:
+            raise TerminalPublishError(
+                "Browser session missing. Reconnect your Instagram account in the UI."
+            )
+        if not ig_post_url or not ig_post_url.startswith("http"):
+            raise TerminalPublishError(
+                "Instagram post permalink is missing; cannot send a browser comment reply for this post."
+            )
+
+        try:
+            state, _ = validate_storage_state_json(access_token)
+        except ValueError as exc:
+            raise TerminalPublishError(
+                f"Invalid saved browser session; please reconnect your account. ({exc})"
+            ) from exc
+
+        mention = (author_username or "").strip().lstrip("@")
+        target_text = (comment_text or "").strip()
+        async_playwright = _import_playwright()
+
+        async def _send_reply() -> CommentReplyResult:
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=True)
+                context = await browser.new_context(storage_state=state, viewport={"width": 1280, "height": 900})
+                page = await context.new_page()
+                try:
+                    logger.info("Browser comment reply: opening %s", ig_post_url.split("?", 1)[0])
+                    await page.goto(ig_post_url, wait_until="domcontentloaded", timeout=45000)
+                    await page.wait_for_timeout(2500)
+                    if "/accounts/login" in page.url or "/challenge" in page.url:
+                        raise TerminalPublishError(
+                            "Instagram redirected to login or security checkpoint while sending a comment reply. "
+                            "Stopping safely; please reconnect or verify your account manually."
+                        )
+
+                    body_text = await page.evaluate("() => (document.body && document.body.innerText) || ''")
+                    if _is_deleted_post_text(body_text):
+                        raise PostDeletedError(
+                            f"Instagram post {ig_post_url} appears to have been deleted."
+                        )
+
+                    # Find and click the specific comment's Reply button so Instagram creates a threaded reply.
+                    clicked_reply = await page.evaluate(
+                        """({ targetUser, targetText }) => {
+                            const normUser = (targetUser || '').trim().replace(/^@+/, '').toLowerCase();
+                            const normText = (targetText || '').trim().toLowerCase();
+                            const replyLeaves = Array.from(document.querySelectorAll('button, span, div')).filter(
+                                (el) => el.children.length === 0 && (el.textContent || '').trim() === 'Reply'
+                            );
+                            let fallbackEl = null;
+                            for (const replyEl of replyLeaves) {
+                                let container = replyEl.parentElement;
+                                for (let depth = 0; depth < 8 && container; depth++) {
+                                    if (
+                                        container.querySelector('time[datetime]') &&
+                                        container.querySelector('a[href^="/"]')
+                                    ) {
+                                        break;
+                                    }
+                                    container = container.parentElement;
+                                }
+                                if (!container) continue;
+                                const userLinks = Array.from(container.querySelectorAll('a[href^="/"]'));
+                                const textUserLink = userLinks.find((a) => (a.textContent || '').trim().length > 0);
+                                const username = textUserLink
+                                    ? (textUserLink.textContent || '').trim().replace(/^@+/, '').toLowerCase()
+                                    : '';
+                                if (normUser && username !== normUser) continue;
+
+                                const bodyText = (container.innerText || '').toLowerCase();
+                                if (normText && bodyText.includes(normText)) {
+                                    const btn = replyEl.closest('div[role="button"], button') || replyEl;
+                                    btn.scrollIntoView({ block: 'center' });
+                                    btn.click();
+                                    return 'exact';
+                                }
+                                if (!fallbackEl) fallbackEl = replyEl;
+                            }
+                            if (fallbackEl) {
+                                const btn = fallbackEl.closest('div[role="button"], button') || fallbackEl;
+                                btn.scrollIntoView({ block: 'center' });
+                                btn.click();
+                                return 'user_only';
+                            }
+                            return '';
+                        }""",
+                        {"targetUser": mention, "targetText": target_text},
+                    )
+                    if not clicked_reply:
+                        raise TerminalPublishError(
+                            f"Could not find the Reply button for comment by @{mention or 'unknown'}. "
+                            "Refusing to post a top-level comment instead."
+                        )
+                    await page.wait_for_timeout(500)
+
+                    composer = page.locator(
+                        "textarea[placeholder*='comment' i], textarea[aria-label*='comment' i], textarea"
+                    ).first
+                    await composer.wait_for(state="visible", timeout=15000)
+                    await composer.click(timeout=5000)
+
+                    # Instagram normally pre-fills '@username ' when Reply is clicked.
+                    # Use keyboard typing to preserve Instagram's internal threaded reply state.
+                    prefilled = (await composer.input_value(timeout=3000)) or ""
+                    if mention and prefilled.strip().lower().startswith(f"@{mention.lower()}"):
+                        to_append = clean_message
+                        if clean_message.lower().startswith(f"@{mention.lower()}"):
+                            to_append = clean_message[len(mention) + 1 :].lstrip()
+                        if prefilled and not prefilled.endswith(" "):
+                            to_append = f" {to_append}"
+                        final_text = f"{prefilled}{to_append}"
+                        await composer.press("End", timeout=3000)
+                        await page.keyboard.type(to_append, delay=20)
+                    elif mention and not clean_message.lower().startswith(f"@{mention.lower()}"):
+                        final_text = f"@{mention} {clean_message}"
+                        await composer.fill(final_text, timeout=5000)
+                    else:
+                        final_text = clean_message
+                        await composer.fill(final_text, timeout=5000)
+
+                    logger.info(
+                        "Browser comment reply: prefilled=%r final_text=%r match=%s",
+                        prefilled,
+                        final_text,
+                        clicked_reply,
+                    )
+                    post_btn = page.get_by_role("button", name=re.compile(r"^post$", re.IGNORECASE)).first
+                    if await post_btn.count() > 0 and await post_btn.is_enabled():
+                        await post_btn.click(timeout=5000)
+                    else:
+                        await composer.press("Enter", timeout=5000)
+
+                    await page.wait_for_timeout(2000)
+                    digest = hashlib.sha256(
+                        f"{ig_comment_id}|{final_text}".encode("utf-8")
+                    ).hexdigest()[:20]
+                    reply_id = f"br_reply_{digest}"
+                    logger.info(
+                        "Browser comment reply: sent reply_id=%s comment_id=%s match=%s",
+                        reply_id,
+                        ig_comment_id,
+                        clicked_reply,
+                    )
+                    return CommentReplyResult(
+                        reply_id=reply_id,
+                        raw_payload={
+                            "id": reply_id,
+                            "mode": "headless_playwright",
+                            "comment_id": ig_comment_id,
+                            "match": clicked_reply,
+                        },
+                    )
+                except TerminalPublishError:
+                    raise
+                except Exception as exc:
+                    msg = str(exc).strip() or exc.__class__.__name__
+                    raise TransientPublishError(f"Browser comment reply error: {msg}") from exc
+                finally:
+                    await browser.close()
+
+        return await _run_with_subprocess_support(_send_reply)

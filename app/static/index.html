@@ -441,6 +441,7 @@
 
     .badge-SCHEDULED { background: var(--info-bg); border-color: var(--info-border); color: var(--info); }
     .badge-PUBLISHED { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
+    .badge-DELETED { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
     .badge-PROCESSING_CONTAINER,
     .badge-CONTAINER_READY,
     .badge-PUBLISHING,
@@ -951,6 +952,7 @@
               <label class="field-label" for="post-scheduled-at">Scheduled Time <span class="hint">Local time</span></label>
               <input id="post-scheduled-at" name="scheduled_at" type="datetime-local" required>
               <div class="chip-row">
+                <button class="chip preset-btn" type="button" data-preset="now">Now</button>
                 <button class="chip preset-btn" type="button" data-preset="10m">+10 min</button>
                 <button class="chip preset-btn" type="button" data-preset="tonight">Tonight 7 PM</button>
                 <button class="chip preset-btn" type="button" data-preset="tomorrow">Tomorrow 9 AM</button>
@@ -975,7 +977,7 @@
               <option value="KEYWORDS">Keywords</option>
               <option value="ALL">All comments</option>
             </select>
-            <div id="post-auto-reply-disabled-note" class="hint" hidden style="margin-top:0.35rem;opacity:0.75;">Only available with Professional API accounts.</div>
+            <div id="post-auto-reply-disabled-note" class="hint" hidden style="margin-top:0.35rem;color:var(--warn);">Browser account auto-replies use saved cookies and carry higher rate-limit/checkpoint risk than Professional API.</div>
             <div id="post-auto-reply-keywords-field" hidden style="margin-top:0.6rem;">
               <label class="field-label" for="post-auto-reply-keywords">Keywords <span class="hint">comma-separated, case-insensitive substring</span></label>
               <input id="post-auto-reply-keywords" type="text" maxlength="1000" placeholder="price, link, shipping">
@@ -1084,8 +1086,7 @@
               </div>
               <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
                 <span id="comments-summary" class="hint"></span>
-                <span id="comments-pro-only-note" class="hint" hidden style="opacity:0.75;">Only available with Professional API accounts.</span>
-                <button id="comments-sync-btn" class="btn btn-sm btn-primary" type="button">Sync comments</button>
+                <button id="comments-sync-btn" class="btn btn-sm btn-primary" type="button">Force Refresh Comments</button>
               </div>
             </div>
             <div id="comments-error-banner" class="comments-error-banner" hidden></div>
@@ -1249,7 +1250,7 @@
             <option value="KEYWORDS">Keywords</option>
             <option value="ALL">All comments</option>
           </select>
-          <div id="edit-auto-reply-disabled-note" class="hint" hidden style="margin-top:0.35rem;opacity:0.75;">Only available with Professional API accounts.</div>
+          <div id="edit-auto-reply-disabled-note" class="hint" hidden style="margin-top:0.35rem;color:var(--warn);">Browser account auto-replies use saved cookies and carry higher rate-limit/checkpoint risk than Professional API.</div>
           <div id="edit-auto-reply-keywords-field" hidden style="margin-top:0.6rem;">
             <label class="field-label" for="edit-auto-reply-keywords">Keywords <span class="hint">comma-separated, case-insensitive substring</span></label>
             <input id="edit-auto-reply-keywords" type="text" maxlength="1000" placeholder="price, link, shipping">
@@ -1335,11 +1336,64 @@
           <label class="field-label" for="setting-redirect-uri">OAuth Redirect URI <span class="hint">optional</span></label>
           <input id="setting-redirect-uri" type="text" placeholder="Auto: <Public Base URL>/api/accounts/oauth/callback">
         </div>
+        <div style="margin:0.9rem 0;padding:0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-subtle);">
+          <div class="field">
+            <label class="switch-row" for="setting-browser-scan-enabled">
+              <span>Experimental: Read-only browser comment scan</span>
+              <input id="setting-browser-scan-enabled" type="checkbox">
+            </label>
+          </div>
+          <div class="field">
+            <label class="field-label" for="setting-browser-scan-interval">Scan Interval (seconds) <span class="hint">min 3600 (1 hr)</span></label>
+            <input id="setting-browser-scan-interval" type="number" min="3600" step="60" value="3600">
+          </div>
+          <div class="row-2">
+            <div class="field" style="margin-bottom:0;">
+              <label class="field-label" for="setting-browser-scan-jitter-min">Jitter Min (s) <span class="hint">&gt; 180</span></label>
+              <input id="setting-browser-scan-jitter-min" type="number" min="181" value="181">
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label class="field-label" for="setting-browser-scan-jitter-max">Jitter Max (s)</label>
+              <input id="setting-browser-scan-jitter-max" type="number" min="181" value="1500">
+            </div>
+          </div>
+          <div class="hint" style="margin-top:0.5rem;color:var(--warn);">
+            Warning: uses saved browser cookies instead of the official API. Base interval is 1 hour (3600s) &plusmn; random jitter. Polling too frequently risks rate limits, CAPTCHAs, checkpoints, or account bans.
+          </div>
+        </div>
         <button class="btn btn-primary btn-block" type="submit">Save Settings</button>
       </form>
       <div style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px solid var(--border);display:flex;gap:0.5rem;">
         <a class="btn btn-sm btn-block" href="/api/backup.json" style="text-decoration:none;">Download Backup (JSON)</a>
         <a class="btn btn-sm btn-block" href="/api/posts/export.csv" style="text-decoration:none;">Export Schedule (CSV)</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Non-pro Force Refresh Comments Terms & Conditions Modal -->
+  <div id="force-refresh-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="force-refresh-modal-title">
+    <div class="modal" style="max-width:480px;">
+      <div class="card-header">
+        <h2 class="card-title" id="force-refresh-modal-title">Force Refresh Comments</h2>
+        <button id="close-force-refresh-modal" class="btn btn-sm" type="button">Close</button>
+      </div>
+      <div style="display:grid;gap:0.75rem;font-size:0.9rem;line-height:1.5;">
+        <div style="padding:0.7rem 0.85rem;border:1px solid var(--warn-border, var(--border));border-radius:var(--radius-sm);background:var(--warn-bg, var(--surface-subtle));color:var(--warn);">
+          <strong>Terms &amp; Conditions:</strong> We don't recommend doing this manual refresh because Instagram does not promote manual scanning of your comments.
+        </div>
+        <p style="margin:0;">
+          We refresh comments automatically every <strong id="force-refresh-interval-text">60 minutes</strong>.
+          The force refresh button only works once every hour.
+        </p>
+        <p id="force-refresh-next-text" class="hint" style="margin:0;"></p>
+        <label id="force-refresh-agree-label" style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;font-size:0.88rem;">
+          <input id="force-refresh-agree" type="checkbox">
+          <span>I agree that I want to force refresh this.</span>
+        </label>
+        <div class="row-2" style="margin-top:0.25rem;">
+          <button id="cancel-force-refresh-btn" class="btn btn-block" type="button">Cancel</button>
+          <button id="force-refresh-confirm-btn" class="btn btn-primary btn-block" type="button" disabled>Force Refresh Comments</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1380,6 +1434,14 @@
     const commentsSummaryEl = document.getElementById("comments-summary");
     const commentsErrorBanner = document.getElementById("comments-error-banner");
     const commentSyncBtn = document.getElementById("comments-sync-btn");
+    const forceRefreshModal = document.getElementById("force-refresh-modal");
+    const closeForceRefreshModalBtn = document.getElementById("close-force-refresh-modal");
+    const cancelForceRefreshBtn = document.getElementById("cancel-force-refresh-btn");
+    const forceRefreshIntervalText = document.getElementById("force-refresh-interval-text");
+    const forceRefreshNextText = document.getElementById("force-refresh-next-text");
+    const forceRefreshAgreeLabel = document.getElementById("force-refresh-agree-label");
+    const forceRefreshAgree = document.getElementById("force-refresh-agree");
+    const forceRefreshConfirmBtn = document.getElementById("force-refresh-confirm-btn");
     const commentAccountFilter = document.getElementById("comment-account-filter");
     const commentSearchEl = document.getElementById("comment-search");
     const postAutoReplyMode = document.getElementById("post-auto-reply-mode");
@@ -1402,6 +1464,8 @@
     let latestComments = [];
     let latestCommentCounts = { total: 0, unanswered: 0, unread: 0 };
     let lastCommentSyncErrors = [];
+    let latestBrowserScanStatus = null;
+    let forceBrowserScanInFlight = false;
     let commentsRenderKey = "";
     let commentSearchTimer = null;
     let editPostPublished = false;
@@ -1609,27 +1673,93 @@
     captionEl.addEventListener("input", updateLivePreview);
     const postAutoReplyDisabledNote = document.getElementById("post-auto-reply-disabled-note");
     const editAutoReplyDisabledNote = document.getElementById("edit-auto-reply-disabled-note");
-    const commentsProOnlyNote = document.getElementById("comments-pro-only-note");
 
     function isBrowserAccount(accountId) {
       const acc = latestAccounts.find((a) => String(a.id) === String(accountId));
       return Boolean(acc && acc.account_type === "PERSONAL_BROWSER");
     }
 
+    function isSelectedCommentAccountBrowser() {
+      const filterId = commentAccountFilter.value;
+      if (filterId) return isBrowserAccount(filterId);
+      return latestAccounts.length > 0 && latestAccounts.every((a) => a.account_type === "PERSONAL_BROWSER");
+    }
+
     function updateCommentFeatureAvailability() {
       const selectedBrowser = isBrowserAccount(accountSelect.value);
-      postAutoReplyMode.disabled = selectedBrowser;
-      document.getElementById("post-auto-reply-keywords").disabled = selectedBrowser;
-      document.getElementById("post-auto-reply-message").disabled = selectedBrowser;
-      if (selectedBrowser) postAutoReplyMode.value = "OFF";
+      postAutoReplyMode.disabled = false;
+      document.getElementById("post-auto-reply-keywords").disabled = false;
+      document.getElementById("post-auto-reply-message").disabled = false;
       postAutoReplyDisabledNote.hidden = !selectedBrowser;
       setAutoReplyVisibility(postAutoReplyMode, postAutoReplyKeywordsField, postAutoReplyMessageField);
 
-      const filterId = commentAccountFilter.value;
-      const allBrowser = latestAccounts.length > 0 && latestAccounts.every((a) => a.account_type === "PERSONAL_BROWSER");
-      const commentsBlocked = filterId ? isBrowserAccount(filterId) : allBrowser;
-      commentSyncBtn.disabled = commentsBlocked;
-      commentsProOnlyNote.hidden = !commentsBlocked;
+      commentSyncBtn.disabled = false;
+      updateForceRefreshModalState();
+    }
+
+    function formatCooldownMinutes(totalSeconds) {
+      const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+      return Math.max(1, Math.ceil(s / 60));
+    }
+
+    function formatIntervalLabel(intervalSeconds) {
+      const secs = Math.max(3600, Number(intervalSeconds) || 3600);
+      if (secs === 3600) return "1 hour";
+      if (secs % 3600 === 0) return `${secs / 3600} hours`;
+      return `${Math.round(secs / 60)} minutes`;
+    }
+
+    function formatCooldownDuration(totalSeconds) {
+      const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+      const hours = Math.floor(s / 3600);
+      const mins = Math.floor((s % 3600) / 60);
+      const secs = s % 60;
+      if (hours > 0) return `${hours}h ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+      if (mins > 0) return `${mins}m ${String(secs).padStart(2, "0")}s`;
+      return `${secs}s`;
+    }
+
+    function updateForceRefreshModalState() {
+      const intervalSecs = latestBrowserScanStatus && latestBrowserScanStatus.interval_seconds
+        ? Number(latestBrowserScanStatus.interval_seconds)
+        : 3600;
+      forceRefreshIntervalText.textContent = formatIntervalLabel(intervalSecs);
+
+      const remaining = latestBrowserScanStatus ? Number(latestBrowserScanStatus.cooldown_remaining_seconds || 0) : 0;
+      const lockedByCooldown = remaining > 0;
+      if (forceBrowserScanInFlight) {
+        forceRefreshNextText.textContent = "Force refreshing comments…";
+      } else if (lockedByCooldown) {
+        const mins = formatCooldownMinutes(remaining);
+        forceRefreshNextText.textContent = `Next refresh in ${mins} minute${mins === 1 ? "" : "s"}.`;
+      } else {
+        forceRefreshNextText.textContent = "Next refresh available now.";
+      }
+      if (lockedByCooldown) forceRefreshAgree.checked = false;
+      const checkboxDisabled = forceBrowserScanInFlight || lockedByCooldown;
+      forceRefreshAgree.disabled = checkboxDisabled;
+      const tooltipText = forceBrowserScanInFlight
+        ? "Force refresh is currently running."
+        : lockedByCooldown
+          ? `Force refresh is on cooldown. Try again in ${formatCooldownMinutes(remaining)} minute${formatCooldownMinutes(remaining) === 1 ? "" : "s"}.`
+          : "";
+      forceRefreshAgreeLabel.title = tooltipText;
+      forceRefreshAgree.title = tooltipText;
+      forceRefreshAgreeLabel.style.opacity = checkboxDisabled ? "0.6" : "";
+      forceRefreshAgreeLabel.style.color = checkboxDisabled ? "var(--muted, #6b7280)" : "";
+      forceRefreshAgreeLabel.style.cursor = checkboxDisabled ? "not-allowed" : "pointer";
+      forceRefreshConfirmBtn.disabled = checkboxDisabled || !forceRefreshAgree.checked;
+    }
+
+    async function openForceRefreshModal() {
+      forceRefreshAgree.checked = false;
+      forceRefreshModal.hidden = false;
+      updateForceRefreshModalState();
+      await fetchBrowserScanStatus();
+    }
+
+    function closeForceRefreshModal() {
+      forceRefreshModal.hidden = true;
     }
 
     accountSelect.addEventListener("change", () => {
@@ -1703,10 +1833,15 @@
     const activitySteps = document.getElementById("activity-steps");
     let activityFastTimer = null;
 
-    activityBtn.addEventListener("click", () => {
+    function openActivityModal() {
       activityModal.hidden = false;
       fetchActivity();
-    });
+      if (!activityFastTimer) {
+        activityFastTimer = setInterval(fetchActivity, 1500);
+      }
+    }
+
+    activityBtn.addEventListener("click", openActivityModal);
     document.getElementById("close-activity-modal").addEventListener("click", () => { activityModal.hidden = true; });
     activityModal.addEventListener("click", (e) => { if (e.target === activityModal) activityModal.hidden = true; });
 
@@ -1774,6 +1909,10 @@
       document.getElementById("setting-meta-app-id").value = cfg.meta_app_id || "";
       document.getElementById("setting-public-base-url").value = cfg.public_base_url || "";
       document.getElementById("setting-redirect-uri").value = cfg.meta_oauth_redirect_uri || "";
+      document.getElementById("setting-browser-scan-enabled").checked = Boolean(cfg.browser_comment_scan_enabled);
+      document.getElementById("setting-browser-scan-interval").value = cfg.browser_comment_scan_interval_seconds ?? 3600;
+      document.getElementById("setting-browser-scan-jitter-min").value = cfg.browser_comment_scan_jitter_min_seconds ?? 181;
+      document.getElementById("setting-browser-scan-jitter-max").value = cfg.browser_comment_scan_jitter_max_seconds ?? 1500;
       secretStatus.textContent = cfg.has_meta_app_secret ? "Saved" : "Not set";
     }
 
@@ -1984,7 +2123,9 @@
       btn.addEventListener("click", () => {
         const now = new Date();
         const preset = btn.dataset.preset;
-        if (preset === "10m") now.setMinutes(now.getMinutes() + 10);
+        if (preset === "now") {
+          // Keep current local time.
+        } else if (preset === "10m") now.setMinutes(now.getMinutes() + 10);
         else if (preset === "tonight") now.setHours(19, 0, 0, 0);
         else if (preset === "tomorrow") { now.setDate(now.getDate() + 1); now.setHours(9, 0, 0, 0); }
         else if (preset === "monday") {
@@ -2116,10 +2257,9 @@
       document.getElementById("edit-auto-reply-keywords").value = post.auto_reply_keywords || "";
       document.getElementById("edit-auto-reply-message").value = post.auto_reply_message || "";
       const editBrowser = isBrowserAccount(post.account_id);
-      editAutoReplyMode.disabled = editBrowser;
-      document.getElementById("edit-auto-reply-keywords").disabled = editBrowser;
-      document.getElementById("edit-auto-reply-message").disabled = editBrowser;
-      if (editBrowser) editAutoReplyMode.value = "OFF";
+      editAutoReplyMode.disabled = false;
+      document.getElementById("edit-auto-reply-keywords").disabled = false;
+      document.getElementById("edit-auto-reply-message").disabled = false;
       editAutoReplyDisabledNote.hidden = !editBrowser;
       setAutoReplyVisibility(editAutoReplyMode, editAutoReplyKeywordsField, editAutoReplyMessageField);
       editPostModal.hidden = false;
@@ -2214,7 +2354,11 @@
         pubNowBtn.type = "button";
         pubNowBtn.className = "btn btn-sm btn-primary";
         pubNowBtn.textContent = "Publish Now";
-        pubNowBtn.addEventListener("click", () => postAction(`/api/posts/${encodeURIComponent(post.id)}/publish-now`, "POST", post.account_id, "Post publish triggered."));
+        pubNowBtn.addEventListener("click", async () => {
+          openActivityModal();
+          await postAction(`/api/posts/${encodeURIComponent(post.id)}/publish-now`, "POST", post.account_id, "Post publish triggered.");
+          fetchActivity();
+        });
         group.appendChild(pubNowBtn);
       }
       if (post.status === "PUBLISHED") {
@@ -2529,6 +2673,12 @@
       const lines = [];
       for (const acc of latestAccounts) {
         if (acc.comments_last_error) {
+          if (
+            acc.account_type === "PERSONAL_BROWSER" &&
+            acc.comments_last_error.includes("professional API account")
+          ) {
+            continue;
+          }
           lines.push(`${acc.handle}: ${acc.comments_last_error}`);
         }
       }
@@ -2682,7 +2832,7 @@
         const postLabel = document.createElement("span");
         const caption = comment.post_caption || "(no caption)";
         const shortCaption = caption.length > 80 ? `${caption.slice(0, 80)}…` : caption;
-        postLabel.textContent = `@${comment.account_handle} · ${shortCaption}`;
+        postLabel.textContent = `@${String(comment.account_handle || "").replace(/^@+/, "")} · ${shortCaption}`;
         postRef.appendChild(postLabel);
         card.appendChild(postRef);
 
@@ -2792,12 +2942,78 @@
       }, 0);
     });
 
+    async function fetchBrowserScanStatus() {
+      try {
+        const res = await fetch("/api/comments/browser-scan/status");
+        if (res.ok) {
+          latestBrowserScanStatus = await res.json();
+          updateForceRefreshModalState();
+        }
+      } catch {
+        // Non-critical status poll.
+      }
+    }
+
+    async function forceBrowserCommentScan() {
+      if (!forceRefreshAgree.checked) {
+        showMessage("Tick 'I agree that I want to force refresh this.' first.", true);
+        return;
+      }
+      const protectedBrowserAccounts = latestAccounts.filter(
+        (a) => a.account_type === "PERSONAL_BROWSER" && a.has_local_password,
+      );
+      const authHeaders = { "Content-Type": "application/json" };
+      let authRef = null;
+      if (protectedBrowserAccounts.length === 1) {
+        authRef = resolvePasswordHeaders(protectedBrowserAccounts[0].id);
+        if (authRef === null) return;
+        Object.assign(authHeaders, authRef.headers);
+      }
+      forceBrowserScanInFlight = true;
+      updateForceRefreshModalState();
+      closeForceRefreshModal();
+      openActivityModal();
+      try {
+        const res = await fetch("/api/comments/browser-scan/force", {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ accept_consequences: true }),
+        });
+        if (authRef) handleAuthResult(protectedBrowserAccounts[0].id, authRef, res.status);
+        if (!res.ok) throw new Error(await extractError(res));
+        const data = await res.json();
+        latestBrowserScanStatus = {
+          enabled: Boolean(latestBrowserScanStatus && latestBrowserScanStatus.enabled),
+          dev_mode: Boolean(latestBrowserScanStatus && latestBrowserScanStatus.dev_mode),
+          interval_seconds: latestBrowserScanStatus ? latestBrowserScanStatus.interval_seconds : 3600,
+          last_run_at: data.last_run_at,
+          next_allowed_at: data.next_allowed_at,
+          cooldown_remaining_seconds: data.cooldown_remaining_seconds,
+          can_force_refresh: false,
+          requires_dev_consent: true,
+        };
+        closeForceRefreshModal();
+        showMessage(
+          `Force refreshed ${data.scanned_posts} non-pro post${data.scanned_posts === 1 ? "" : "s"}: ${data.new_comments} new comment${data.new_comments === 1 ? "" : "s"}. Next refresh allowed in ${formatCooldownDuration(data.cooldown_remaining_seconds)}.`,
+          data.errors > 0 ? "warn" : false,
+        );
+        await fetchComments();
+      } catch (err) {
+        showMessage(`Force refresh failed: ${err.message}`, true);
+        await fetchBrowserScanStatus();
+      } finally {
+        forceBrowserScanInFlight = false;
+        updateForceRefreshModalState();
+      }
+    }
+
     async function fetchComments() {
       try {
         const query = buildCommentsQuery();
         const [listRes, countRes] = await Promise.all([
           fetch(`/api/comments?${query}`),
           fetch("/api/comments/counts"),
+          fetchBrowserScanStatus(),
         ]);
         if (listRes.ok) {
           latestComments = await listRes.json();
@@ -2829,7 +3045,17 @@
       if (commentSearchTimer) clearTimeout(commentSearchTimer);
       commentSearchTimer = setTimeout(fetchComments, 250);
     });
-    commentSyncBtn.addEventListener("click", () => syncComments(commentSyncBtn));
+    commentSyncBtn.addEventListener("click", () => {
+      if (isSelectedCommentAccountBrowser()) openForceRefreshModal();
+      else syncComments(commentSyncBtn);
+    });
+    closeForceRefreshModalBtn.addEventListener("click", closeForceRefreshModal);
+    cancelForceRefreshBtn.addEventListener("click", closeForceRefreshModal);
+    forceRefreshAgree.addEventListener("change", updateForceRefreshModalState);
+    forceRefreshConfirmBtn.addEventListener("click", forceBrowserCommentScan);
+    forceRefreshModal.addEventListener("click", (e) => {
+      if (e.target === forceRefreshModal) closeForceRefreshModal();
+    });
     devIgSyncBtn.addEventListener("click", () => syncComments(devIgSyncBtn));
     devIgRefreshBtn.addEventListener("click", () => {
       fetchDevInstagram();
@@ -3246,6 +3472,10 @@
         meta_app_id: document.getElementById("setting-meta-app-id").value.trim(),
         public_base_url: document.getElementById("setting-public-base-url").value.trim(),
         meta_oauth_redirect_uri: document.getElementById("setting-redirect-uri").value.trim(),
+        browser_comment_scan_enabled: document.getElementById("setting-browser-scan-enabled").checked,
+        browser_comment_scan_interval_seconds: Number(document.getElementById("setting-browser-scan-interval").value || 3600),
+        browser_comment_scan_jitter_min_seconds: Number(document.getElementById("setting-browser-scan-jitter-min").value || 181),
+        browser_comment_scan_jitter_max_seconds: Number(document.getElementById("setting-browser-scan-jitter-max").value || 1500),
       };
       const secretInput = document.getElementById("setting-meta-app-secret");
       if (secretInput.value.trim()) body.meta_app_secret = secretInput.value.trim();

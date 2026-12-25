@@ -42,6 +42,10 @@ class AppSettingsResponse(BaseModel):
     has_meta_app_secret: bool
     public_base_url: str
     meta_oauth_redirect_uri: str
+    browser_comment_scan_enabled: bool = False
+    browser_comment_scan_interval_seconds: int = 3600
+    browser_comment_scan_jitter_min_seconds: int = 181
+    browser_comment_scan_jitter_max_seconds: int = 1500
 
 
 class AppSettingsUpdate(BaseModel):
@@ -50,6 +54,11 @@ class AppSettingsUpdate(BaseModel):
     meta_app_secret: str | None = None
     public_base_url: str | None = None
     meta_oauth_redirect_uri: str | None = None
+    browser_comment_scan_enabled: bool | None = None
+    # WARNING: Minimum 3600s (1 hour). Lowering risks rate limits, CAPTCHAs, checkpoints, or bans.
+    browser_comment_scan_interval_seconds: int | None = Field(default=None, ge=3600)
+    browser_comment_scan_jitter_min_seconds: int | None = Field(default=None, ge=181)
+    browser_comment_scan_jitter_max_seconds: int | None = Field(default=None, ge=181)
 
 
 class AccountCreate(BaseModel):
@@ -282,6 +291,32 @@ class CommentCountsResponse(BaseModel):
     total: int = 0
     unanswered: int = 0
     unread: int = 0
+
+
+class BrowserCommentScanStatusResponse(BaseModel):
+    enabled: bool
+    dev_mode: bool
+    interval_seconds: int = 3600
+    last_run_at: datetime | None = None
+    next_allowed_at: datetime | None = None
+    cooldown_remaining_seconds: int = 0
+    can_force_refresh: bool = True
+    requires_dev_consent: bool = False
+
+
+class ForceBrowserCommentScanRequest(BaseModel):
+    accept_consequences: bool = False
+
+
+class ForceBrowserCommentScanResponse(BaseModel):
+    scanned_posts: int = 0
+    new_comments: int = 0
+    skipped_posts: int = 0
+    errors: int = 0
+    last_run_at: datetime
+    next_allowed_at: datetime
+    cooldown_remaining_seconds: int
+    delay_seconds: int
 
 
 class DevInstagramCommentCreate(BaseModel):

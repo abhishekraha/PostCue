@@ -76,6 +76,10 @@ python -m app.security generate-key
 | `ENABLE_EMBEDDED_WORKER` | `true` | Run the due-post poller, token renewal, and comment sync inside the API process. |
 | `WORKER_POLL_INTERVAL_SECONDS` | `30` | Due-post and token-renewal polling interval. |
 | `COMMENT_SYNC_INTERVAL_SECONDS` | `60` | Comment sync and auto-reply interval when the worker is enabled. |
+| `BROWSER_COMMENT_SCAN_ENABLED` | `false` | Opt-in Playwright comment scanning for `PERSONAL_BROWSER` accounts (also configurable in Settings). |
+| `BROWSER_COMMENT_SCAN_INTERVAL_SECONDS` | `3600` | Base interval in seconds for browser comment scans (minimum `3600`). |
+| `BROWSER_COMMENT_SCAN_JITTER_MIN_SECONDS` | `181` | Minimum random jitter magnitude applied as `interval ± jitter`. |
+| `BROWSER_COMMENT_SCAN_JITTER_MAX_SECONDS` | `1500` | Maximum random jitter magnitude applied as `interval ± jitter`. |
 | `IG_OAUTH_SCOPES` | `instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments` | OAuth scopes requested by **Connect Instagram**. |
 | `TOKEN_REFRESH_WINDOW_DAYS` | `7` | How early the worker renews expiring Meta OAuth tokens. |
 
@@ -163,12 +167,24 @@ In Developer Mode, published posts simulate deterministic sample comments (inclu
 
 For live Graph API comment access, reconnect existing Professional API accounts after upgrading so they grant `instagram_business_manage_comments`.
 
+## Experimental Browser Comment Scanning & Replies (Non-Pro Accounts)
+
+For `PERSONAL_BROWSER` accounts without the official Meta Graph API, PostCue supports opt-in Playwright comment scanning, threaded replies, and per-post auto-replies:
+
+- **Settings:** Enable under **Settings** (`BROWSER_COMMENT_SCAN_ENABLED`) with a minimum base interval of `3600s` (1 hour) and randomized `±` jitter (`181s–1500s` by default). All settings persist in SQLite (`app_settings`).
+- **Force Refresh Comments:** A single **Force Refresh Comments** button appears in the Comments header. For Professional API accounts it runs `POST /api/comments/sync`; for `PERSONAL_BROWSER` accounts it opens a Terms & Conditions modal requiring confirmation (`I agree that I want to force refresh this.`) and enforces a DB-persisted cooldown (`429 Too Many Requests` + `Retry-After`) across restarts.
+- **Independent cooldowns:** Auto-refresh (`scope="auto"`) and manual force refresh (`scope="force"`) use separate DB cooldown keys so an automatic scan never blocks manual force refresh.
+- **Activity & Deleted posts:** Both **Publish Now** and **Force Refresh Comments** open the live Activity modal. Posts deleted on Instagram are marked `DELETED` (with their comments removed) while keeping **Duplicate** enabled.
+- **Risk warning:** Browser-based comment scanning and automated replies use saved cookies instead of the official API and carry higher risk of rate limits, CAPTCHAs, checkpoints, or account bans.
+
 ## Key URLs
 
 - `/` - PostCue dashboard with Schedule, Admin, Comments, and (in Developer Mode) Dev Instagram views
 - `/docs` - Interactive OpenAPI and Swagger documentation
 - `/api/health` - Health check and active mode endpoint
 - `/api/comments` - Comment inbox API (`?filter=all|unanswered|unread`, optional `account_id` and `search`)
+- `/api/comments/browser-scan/status` - Browser comment scan interval and DB cooldown status
+- `/api/comments/browser-scan/force` - Manual non-pro browser comment scan (requires consent and respects DB cooldown)
 - `/api/dev/instagram/posts` - Dev Instagram simulator API (Developer Mode only)
 
 ## Running Tests

@@ -676,7 +676,7 @@
           <div class="card">
             <div class="icon-box">💬</div>
             <h3>Comment Inbox &amp; Auto-Replies</h3>
-            <p>Read root comments and nested replies for PostCue-published posts, reply manually, and configure per-post <code class="inline">OFF</code>, <code class="inline">KEYWORDS</code>, or <code class="inline">ALL</code> auto-replies. Only unanswered root comments are eligible, with at most one reply per comment. Existing Professional API accounts must reconnect to grant <code class="inline">instagram_business_manage_comments</code>.</p>
+            <p>Read root comments and nested replies for PostCue-published posts, reply manually, and configure per-post <code class="inline">OFF</code>, <code class="inline">KEYWORDS</code>, or <code class="inline">ALL</code> auto-replies. Professional API accounts use Meta OAuth (<code class="inline">instagram_business_manage_comments</code>). Non-pro browser accounts offer opt-in Playwright comment scanning (1-hour base interval &plusmn; jitter), a unified <strong>Force Refresh Comments</strong> modal with independent DB-persisted cooldowns, live Activity progress, threaded replies, and automatic <code class="inline">DELETED</code> post handling (while keeping <strong>Duplicate</strong> enabled).</p>
           </div>
           <div class="card">
             <div class="icon-box">🧪</div>
@@ -743,6 +743,7 @@
               <li><code class="inline">http://localhost:8000/docs</code> — Interactive Swagger / OpenAPI docs</li>
               <li><code class="inline">http://localhost:8000/api/health</code> — Health &amp; active mode check</li>
               <li><code class="inline">/api/comments</code> — Comment inbox API (defaults to unanswered; supports <code class="inline">all</code>, <code class="inline">unread</code>, account, and search filters)</li>
+              <li><code class="inline">/api/comments/browser-scan/status</code> &amp; <code class="inline">/api/comments/browser-scan/force</code> — Non-pro browser comment scan status and consent-gated manual refresh with DB cooldown</li>
             </ul>
           </div>
           <div class="card">
@@ -1163,7 +1164,7 @@
             <button type="button" class="choice-card ${state.igMode === "browser" ? "selected" : ""}" data-set="igMode" data-val="browser">
               <strong>Personal / Creator (Browser)</strong>
               <small>Log in once in a browser window. No Meta Developer App or public image URL required.</small>
-              <small style="margin-top:0.5rem;">✓ Schedule &amp; draft posts, PNG/WebP/MPO auto-conversion &amp; compression<br>✕ No token auto-renewal (reconnect when expired)<br>✕ No live comment inbox or auto-replies (Professional API only)</small>
+              <small style="margin-top:0.5rem;">✓ Schedule &amp; draft posts, PNG/WebP/MPO auto-conversion &amp; compression<br>✓ Experimental opt-in browser comment scan (1 hr &plusmn; jitter), replies &amp; auto-replies (higher rate-limit risk)<br>✕ No token auto-renewal (reconnect when expired)</small>
               <span class="choice-tag">No developer setup</span>
             </button>
             <button type="button" class="choice-card ${state.igMode === "oauth" ? "selected" : ""}" data-set="igMode" data-val="oauth">
