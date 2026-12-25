@@ -1,12 +1,14 @@
 FROM python:3.12-slim
 
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
 WORKDIR /app
 
-ENV PIP_DEFAULT_TIMEOUT=120 \
-    PIP_RETRIES=10
+ENV UV_HTTP_TIMEOUT=120 \
+    UV_HTTP_RETRIES=10
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN uv pip install --system --no-cache -r requirements.txt
 
 COPY alembic.ini .
 COPY migrations/ migrations/
