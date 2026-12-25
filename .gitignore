@@ -3,10 +3,12 @@ data/
 
 # Local planning and decision notes
 docs/superpowers/
+reset_comment_cooldown.py
 
 # Environment & secrets
 .env
 .env.local
+.env.backup.*
 
 # Python
 __pycache__/

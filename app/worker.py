@@ -3,14 +3,27 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from app.comments import sync_all_post_comments, sync_post_comments
-from app.config import Settings, ensure_data_dirs, get_log_file, get_settings
+from app.comments import (
+    compute_next_browser_scan_delay,
+    sync_all_post_comments,
+    sync_browser_post_comments,
+    sync_post_comments,
+    try_claim_browser_scan_slot,
+)
+from app.config import (
+    BROWSER_COMMENT_SCAN_MIN_INTERVAL_SECONDS,
+    Settings,
+    ensure_data_dirs,
+    get_log_file,
+    get_settings,
+)
 from app.db import create_db_engine, create_session_maker, run_migrations
 from app.logging_config import configure_file_logging
 from app.models import AccountType, PostStatus, PublishAttempt, ScheduledPost, SocialAccount, utcnow
@@ -140,6 +153,7 @@ async def process_claimed_post(
 
         attempt_number = post.retry_count + 1
         account_type = post.account.account_type
+        account_handle = post.account.handle
         ig_user_id = post.account.ig_user_id or ""
         access_token = cipher.decrypt(post.account.encrypted_access_token)
         is_browser = account_type == AccountType.PERSONAL_BROWSER.value
@@ -222,6 +236,7 @@ async def process_claimed_post(
                 creation_id=container_id,
                 local_media_path=local_media_path,
                 caption=caption,
+                account_handle=account_handle,
             )
         else:
             published = await active_publisher.publish_container(
@@ -447,9 +462,10 @@ async def run_worker_loop(
     comment_interval = max(1, settings.comment_sync_interval_seconds)
     last_comment_sync: datetime | None = None
     logger.info(
-        "PostCue worker started (poll interval=%ss, comment sync interval=%ss, dev=%s)",
+        "PostCue worker started (poll interval=%ss, comment sync interval=%ss, browser_scan=%s, dev=%s)",
         interval,
         comment_interval,
+        settings.browser_comment_scan_enabled,
         settings.dev_mode,
     )
     while not stop_event.is_set():
@@ -493,6 +509,36 @@ async def run_worker_loop(
                         summary.get("new_comments", 0),
                         summary.get("auto_replies_sent", 0),
                         summary.get("synced_posts", 0),
+                    )
+            if settings.browser_comment_scan_enabled and active_browser is not None:
+                claimed, scan_schedule = await try_claim_browser_scan_slot(
+                    active_session_maker,
+                    interval_seconds=settings.browser_comment_scan_interval_seconds,
+                    jitter_min_seconds=settings.browser_comment_scan_jitter_min_seconds,
+                    jitter_max_seconds=settings.browser_comment_scan_jitter_max_seconds,
+                    scope="auto",
+                    now=now_cycle,
+                    initialize_if_missing=True,
+                )
+                if claimed:
+                    b_summary = await sync_browser_post_comments(
+                        active_session_maker,
+                        browser_publisher=active_browser,
+                        cipher=cipher,
+                        now=now_cycle,
+                    )
+                    logger.info(
+                        "Browser comment scan: scanned=%s new=%s skipped=%s errors=%s next_in=%ss",
+                        b_summary["scanned_posts"],
+                        b_summary["new_comments"],
+                        b_summary["skipped_posts"],
+                        b_summary["errors"],
+                        scan_schedule["delay_seconds"],
+                    )
+                elif scan_schedule.get("delay_seconds"):
+                    logger.info(
+                        "Browser comment scan enabled; next run persisted in DB for %ss from now",
+                        scan_schedule["delay_seconds"],
                     )
         except Exception:
             logger.exception("Unhandled error in worker poll cycle")

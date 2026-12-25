@@ -2,17 +2,19 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+import random
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from app.config import Settings
+from app.config import BROWSER_COMMENT_SCAN_MIN_INTERVAL_SECONDS, Settings
 from app.models import (
     AccountType,
+    AppSetting,
     AutoReplyMode,
     CommentReply,
     CommentReplyStatus,
@@ -24,7 +26,15 @@ from app.models import (
     new_uuid,
     utcnow,
 )
-from app.publishers.base import Publisher, TerminalPublishError, TransientPublishError
+from app.publishers.browser import PostDeletedError
+from app.publishers.base import (
+    Publisher,
+    TerminalPublishError,
+    TransientPublishError,
+    finish_publish_activity,
+    start_publish_activity,
+    update_publish_activity,
+)
 from app.security import TokenCipher
 
 logger = logging.getLogger(__name__)
@@ -302,15 +312,21 @@ async def deliver_comment_reply(
     reply_id: str,
     *,
     publisher: Publisher,
+    browser_publisher: Any | None = None,
     cipher: TokenCipher,
     now: datetime | None = None,
 ) -> bool:
-    """Send a persisted PENDING reply through the publisher and update its status."""
+    """Send a persisted PENDING reply through Graph API or Playwright browser session."""
     current = _ensure_utc(now or utcnow())
     async with session_maker() as session:
         stmt = (
             select(CommentReply)
-            .options(selectinload(CommentReply.comment).selectinload(IgComment.account))
+            .options(
+                selectinload(CommentReply.comment).selectinload(IgComment.account),
+                selectinload(CommentReply.comment)
+                .selectinload(IgComment.post)
+                .selectinload(ScheduledPost.attempts),
+            )
             .where(CommentReply.id == reply_id)
         )
         reply = (await session.execute(stmt)).scalar_one_or_none()
@@ -319,14 +335,41 @@ async def deliver_comment_reply(
         comment = reply.comment
         account = comment.account
         ig_comment_id = comment.ig_comment_id
+        author_username = comment.author_username
+        comment_text = comment.text
         message = reply.text
         account_type = account.account_type
+        ig_post_url = _extract_browser_post_url(comment.post) if comment.post is not None else None
         token = cipher.decrypt(account.encrypted_access_token) if account.encrypted_access_token else None
 
     dev_mode = bool(getattr(publisher, "dev_mode", False))
     api_reply_id: str | None = None
     error: str | None = None
-    if not dev_mode and account_type != AccountType.PROFESSIONAL_API.value:
+    if account_type == AccountType.PERSONAL_BROWSER.value and not dev_mode:
+        if browser_publisher is None:
+            error = "Browser publisher is unavailable for replying to this comment."
+        elif not token:
+            error = "Browser session is missing. Reconnect this account."
+        elif not ig_post_url:
+            error = "Instagram post permalink is missing; cannot send a browser comment reply for this post."
+        else:
+            try:
+                result = await browser_publisher.reply_to_comment(
+                    ig_post_url=ig_post_url,
+                    access_token=token,
+                    ig_comment_id=ig_comment_id,
+                    message=message,
+                    author_username=author_username,
+                    comment_text=comment_text,
+                )
+                api_reply_id = result.reply_id
+            except (TerminalPublishError, TransientPublishError) as exc:
+                error = friendly_comment_error(exc)
+                logger.warning("Browser comment reply failed comment_id=%s error=%s", ig_comment_id, error)
+            except Exception as exc:  # pragma: no cover - defensive logging
+                logger.exception("Unexpected error while browser-replying to comment %s", ig_comment_id)
+                error = str(exc)
+    elif not dev_mode and account_type != AccountType.PROFESSIONAL_API.value:
         error = "Comment replies require a professional API account in live mode."
     elif not dev_mode and not token:
         error = "Instagram access token is missing. Reconnect this account."
@@ -363,6 +406,7 @@ async def process_post_auto_replies(
     post_id: str,
     *,
     publisher: Publisher,
+    browser_publisher: Any | None = None,
     cipher: TokenCipher,
     now: datetime | None = None,
 ) -> int:
@@ -385,10 +429,14 @@ async def process_post_auto_replies(
             return 0
         if mode == AutoReplyMode.KEYWORDS.value and not keywords:
             return 0
-        if not bool(getattr(publisher, "dev_mode", False)) and account.account_type != AccountType.PROFESSIONAL_API.value:
+        dev_mode = bool(getattr(publisher, "dev_mode", False))
+        is_browser = account.account_type == AccountType.PERSONAL_BROWSER.value
+        if not dev_mode and not is_browser and account.account_type != AccountType.PROFESSIONAL_API.value:
+            return 0
+        if not dev_mode and is_browser and browser_publisher is None:
             return 0
         token = cipher.decrypt(account.encrypted_access_token) if account.encrypted_access_token else None
-        if not bool(getattr(publisher, "dev_mode", False)) and not token:
+        if not dev_mode and not token:
             return 0
         roots = list(
             (
@@ -454,6 +502,7 @@ async def process_post_auto_replies(
             session_maker,
             reply_id,
             publisher=publisher,
+            browser_publisher=browser_publisher,
             cipher=cipher,
             now=current,
         ):
@@ -488,15 +537,14 @@ async def sync_post_comments(
         handle = account.handle
         dev_mode = bool(getattr(publisher, "dev_mode", False))
         if not dev_mode and account.account_type != AccountType.PROFESSIONAL_API.value:
-            message = "Live comment sync requires a professional API account."
-            await _record_account_sync_result(session_maker, account_id, synced_at=None, error=message)
+            # Non-pro browser accounts use read-only browser comment scanning instead of Graph API.
+            # Clear any stale "requires professional API" error without treating it as a failure.
+            if account.comments_last_error and "professional API account" in account.comments_last_error:
+                await _record_account_sync_result(session_maker, account_id, synced_at=None, error=None)
             return {
                 "synced": False,
                 "new_comments": 0,
                 "auto_replies_sent": 0,
-                "account_id": account_id,
-                "handle": handle,
-                "error": message,
             }
         token = cipher.decrypt(account.encrypted_access_token) if account.encrypted_access_token else None
 
@@ -617,4 +665,305 @@ async def sync_all_post_comments(
                         "error": str(error),
                     }
                 )
+    return summary
+
+
+BROWSER_SCAN_AUTO_LAST_RUN_KEY = "browser_comment_scan_auto_last_run_at"
+BROWSER_SCAN_AUTO_NEXT_ALLOWED_KEY = "browser_comment_scan_auto_next_allowed_at"
+BROWSER_SCAN_FORCE_LAST_RUN_KEY = "browser_comment_scan_force_last_run_at"
+BROWSER_SCAN_FORCE_NEXT_ALLOWED_KEY = "browser_comment_scan_force_next_allowed_at"
+
+
+def _browser_scan_keys(scope: str) -> tuple[str, str]:
+    if scope == "auto":
+        return BROWSER_SCAN_AUTO_LAST_RUN_KEY, BROWSER_SCAN_AUTO_NEXT_ALLOWED_KEY
+    if scope == "force":
+        return BROWSER_SCAN_FORCE_LAST_RUN_KEY, BROWSER_SCAN_FORCE_NEXT_ALLOWED_KEY
+    raise ValueError(f"Unsupported browser scan scope: {scope}")
+
+
+def compute_next_browser_scan_delay(
+    interval_seconds: int,
+    jitter_min_seconds: int = 181,
+    jitter_max_seconds: int = 1500,
+    *,
+    rng=random.randint,
+    sign_rng=lambda: random.choice((-1, 1)),
+) -> int:
+    """Compute the next browser comment scan delay as `interval ± jitter`.
+
+    NOTE: Negative jitter can schedule refreshes earlier than 1 hour (e.g., down to 35 min
+    with the default 1500s max jitter), which increases rate-limit / checkpoint risk on
+    live Instagram accounts compared to strictly positive jitter.
+    """
+    effective_interval = max(BROWSER_COMMENT_SCAN_MIN_INTERVAL_SECONDS, int(interval_seconds))
+    low = max(181, int(jitter_min_seconds))
+    high = max(low, int(jitter_max_seconds))
+    magnitude = int(rng(low, high))
+    sign = -1 if int(sign_rng()) < 0 else 1
+    return max(60, effective_interval + sign * magnitude)
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    return _ensure_utc(parsed)
+
+
+def _format_scan_schedule(
+    last_run_at: datetime | None,
+    next_allowed_at: datetime | None,
+    current: datetime,
+) -> dict[str, Any]:
+    remaining = 0
+    if last_run_at is not None and next_allowed_at is not None and current < next_allowed_at:
+        remaining = int((next_allowed_at - current).total_seconds() + 0.999999)
+    return {
+        "last_run_at": last_run_at,
+        "next_allowed_at": next_allowed_at,
+        "cooldown_remaining_seconds": max(0, remaining),
+    }
+
+
+async def _upsert_app_setting(session: AsyncSession, key: str, value: str) -> None:
+    row = await session.get(AppSetting, key)
+    if row is not None:
+        row.value = value
+        row.is_secret = False
+    else:
+        session.add(AppSetting(key=key, value=value, is_secret=False))
+
+
+async def get_browser_scan_schedule(
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    scope: str = "force",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Read persisted browser comment scan timestamps and remaining cooldown from DB."""
+    last_key, next_key = _browser_scan_keys(scope)
+    current = _ensure_utc(now or utcnow())
+    async with session_maker() as session:
+        last_row = await session.get(AppSetting, last_key)
+        next_row = await session.get(AppSetting, next_key)
+    return _format_scan_schedule(
+        _parse_iso_utc(last_row.value if last_row else None),
+        _parse_iso_utc(next_row.value if next_row else None),
+        current,
+    )
+
+
+async def try_claim_browser_scan_slot(
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    interval_seconds: int,
+    jitter_min_seconds: int = 181,
+    jitter_max_seconds: int = 1500,
+    scope: str = "force",
+    now: datetime | None = None,
+    initialize_if_missing: bool = False,
+    rng=random.randint,
+) -> tuple[bool, dict[str, Any]]:
+    """Atomically check and claim the DB-persisted browser comment scan cooldown slot.
+
+    Uses separate DB keys for `scope="auto"` (worker) and `scope="force"` (manual button)
+    so an automatic refresh never blocks a user's manual force refresh, while each scope
+    strictly enforces its own 1 hour + jitter cooldown across restarts.
+    """
+    last_key, next_key = _browser_scan_keys(scope)
+    current = _ensure_utc(now or utcnow())
+    async with session_maker() as session:
+        last_row = await session.get(AppSetting, last_key)
+        next_row = await session.get(AppSetting, next_key)
+        last_run_at = _parse_iso_utc(last_row.value if last_row else None)
+        next_allowed_at = _parse_iso_utc(next_row.value if next_row else None)
+
+        if next_allowed_at is None and initialize_if_missing:
+            delay = compute_next_browser_scan_delay(
+                interval_seconds,
+                jitter_min_seconds,
+                jitter_max_seconds,
+                rng=rng,
+            )
+            scheduled = current + timedelta(seconds=delay)
+            await _upsert_app_setting(session, next_key, scheduled.isoformat())
+            await session.commit()
+            info = _format_scan_schedule(last_run_at, scheduled, current)
+            info["delay_seconds"] = delay
+            return False, info
+
+        enforce_cooldown = next_allowed_at is not None and (
+            last_run_at is not None or initialize_if_missing
+        )
+        if enforce_cooldown and current < next_allowed_at:
+            info = _format_scan_schedule(last_run_at, next_allowed_at, current)
+            info["delay_seconds"] = 0
+            return False, info
+
+        delay = compute_next_browser_scan_delay(
+            interval_seconds,
+            jitter_min_seconds,
+            jitter_max_seconds,
+            rng=rng,
+        )
+        next_at = current + timedelta(seconds=delay)
+        await _upsert_app_setting(session, last_key, current.isoformat())
+        await _upsert_app_setting(session, next_key, next_at.isoformat())
+        await session.commit()
+        info = _format_scan_schedule(current, next_at, current)
+        info["delay_seconds"] = delay
+        return True, info
+
+
+def _extract_browser_post_url(post: ScheduledPost) -> str | None:
+    media_id = post.ig_media_id or ""
+    if media_id.startswith("ig_post_"):
+        shortcode = media_id[len("ig_post_") :]
+        if shortcode:
+            return f"https://www.instagram.com/p/{shortcode}/"
+    for att in getattr(post, "attempts", []) or []:
+        if att.status != PostStatus.PUBLISHED.value or not att.response_payload:
+            continue
+        try:
+            parsed = json.loads(att.response_payload)
+            publish_info = parsed.get("publish") if isinstance(parsed, dict) else None
+            if isinstance(publish_info, dict) and publish_info.get("permalink"):
+                return str(publish_info["permalink"])
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
+async def sync_browser_post_comments(
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    browser_publisher: Any,
+    cipher: TokenCipher,
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Read-only hourly scan of comments on published PERSONAL_BROWSER posts.
+
+    Does NOT send automated browser replies. Stops scanning the current cycle immediately
+    if a login/checkpoint/CAPTCHA error (`TerminalPublishError`) is encountered.
+    """
+    current = _ensure_utc(now or utcnow())
+    async with session_maker() as session:
+        stmt = (
+            select(ScheduledPost)
+            .join(SocialAccount, SocialAccount.id == ScheduledPost.account_id)
+            .options(selectinload(ScheduledPost.account), selectinload(ScheduledPost.attempts))
+            .where(
+                ScheduledPost.status == PostStatus.PUBLISHED.value,
+                SocialAccount.account_type == AccountType.PERSONAL_BROWSER.value,
+            )
+        )
+        posts = list((await session.execute(stmt)).scalars().all())
+
+    summary = {"scanned_posts": 0, "new_comments": 0, "skipped_posts": 0, "errors": 0}
+    start_publish_activity(
+        ig_user_id="browser_comment_scan",
+        step=f"Scanning comments for {len(posts)} non-pro post{'s' if len(posts) != 1 else ''}…",
+    )
+    for idx, post in enumerate(posts, start=1):
+        ig_post_url = _extract_browser_post_url(post)
+        if not ig_post_url:
+            summary["skipped_posts"] += 1
+            logger.warning("Browser comment scan skipped post_id=%s (no Instagram permalink)", post.id)
+            update_publish_activity(step=f"Skipped post {idx}/{len(posts)} (no Instagram permalink).")
+            continue
+
+        account = post.account
+        update_publish_activity(step=f"Fetching comments from {ig_post_url} ({idx}/{len(posts)})…")
+        try:
+            access_token = cipher.decrypt(account.encrypted_access_token) if account.encrypted_access_token else None
+            raw_comments = await browser_publisher.list_comments(
+                ig_post_url=ig_post_url,
+                access_token=access_token,
+                post_id=post.id,
+            )
+        except PostDeletedError as exc:
+            summary["skipped_posts"] += 1
+            logger.info("Browser comment scan: post_id=%s deleted on Instagram; marking DELETED (%s)", post.id, exc)
+            async with session_maker() as session:
+                db_post = await session.get(ScheduledPost, post.id)
+                if db_post is not None:
+                    db_post.status = PostStatus.DELETED.value
+                    db_post.last_error = "Post was deleted on Instagram."
+                comment_ids = list(
+                    (
+                        await session.execute(
+                            select(IgComment.id).where(IgComment.post_id == post.id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if comment_ids:
+                    await session.execute(
+                        delete(CommentReply).where(CommentReply.comment_id.in_(comment_ids))
+                    )
+                    await session.execute(
+                        delete(IgComment).where(IgComment.id.in_(comment_ids))
+                    )
+                await session.commit()
+            update_publish_activity(
+                step=f"Post {idx}/{len(posts)} was deleted on Instagram — marked DELETED and cleared comments."
+            )
+            continue
+        except TerminalPublishError as exc:
+            summary["errors"] += 1
+            logger.warning("Browser comment scan stopped safely on post_id=%s: %s", post.id, exc)
+            finish_publish_activity(step="Comment scan stopped safely.", error=str(exc))
+            return summary
+        except Exception as exc:
+            summary["errors"] += 1
+            logger.warning("Browser comment scan failed on post_id=%s: %s", post.id, exc)
+            update_publish_activity(step=f"Failed on post {idx}/{len(posts)}: {exc}")
+            continue
+
+        async with session_maker() as session:
+            db_post = await session.get(ScheduledPost, post.id)
+            db_account = await session.get(SocialAccount, account.id)
+            if db_post is None or db_account is None:
+                continue
+            new_count = await upsert_comments(
+                session,
+                post=db_post,
+                account=db_account,
+                raw_comments=raw_comments,
+                source="browser_scan",
+                now=current,
+            )
+            await session.commit()
+
+        summary["scanned_posts"] += 1
+        summary["new_comments"] += new_count
+        update_publish_activity(
+            step=f"Post {idx}/{len(posts)}: found {len(raw_comments)} comment{'s' if len(raw_comments) != 1 else ''} ({new_count} new)."
+        )
+
+        if hasattr(browser_publisher, "reply_to_comment"):
+            sent = await process_post_auto_replies(
+                session_maker,
+                post.id,
+                publisher=browser_publisher,
+                browser_publisher=browser_publisher,
+                cipher=cipher,
+                now=current,
+            )
+            if sent:
+                logger.info("Browser comment auto-reply sent %d reply/replies on post_id=%s", sent, post.id)
+                update_publish_activity(step=f"Post {idx}/{len(posts)}: sent {sent} auto-repl{'y' if sent == 1 else 'ies'}.")
+
+    finish_publish_activity(
+        step=(
+            f"Comment scan finished: scanned {summary['scanned_posts']} post(s), "
+            f"{summary['new_comments']} new comment(s), {summary['skipped_posts']} skipped, "
+            f"{summary['errors']} error(s)."
+        ),
+    )
     return summary

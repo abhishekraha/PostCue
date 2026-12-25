@@ -35,9 +35,12 @@ from app.db import check_db_health, create_db_engine, create_session_maker, run_
 from app.logging_config import configure_file_logging
 from app.comments import (
     deliver_comment_reply,
+    get_browser_scan_schedule,
     is_own_author,
     process_post_auto_replies,
     sync_all_post_comments,
+    sync_browser_post_comments,
+    try_claim_browser_scan_slot,
     validate_auto_reply_settings,
 )
 from app.models import (
@@ -76,6 +79,7 @@ from app.schemas import (
     AccountUpdate,
     AppSettingsResponse,
     AppSettingsUpdate,
+    BrowserCommentScanStatusResponse,
     BrowserLoginRequest,
     BrowserSessionImportRequest,
     CaptionTemplateCreate,
@@ -87,6 +91,8 @@ from app.schemas import (
     CommentSyncError,
     CommentSyncResponse,
     CommentUpdate,
+    ForceBrowserCommentScanRequest,
+    ForceBrowserCommentScanResponse,
     HealthResponse,
     MediaAssetResponse,
     DevInstagramCommentCreate,
@@ -203,6 +209,23 @@ async def _apply_persisted_settings(
             cfg.public_base_url = raw
         elif row.key == "meta_oauth_redirect_uri":
             cfg.meta_oauth_redirect_uri = raw
+        elif row.key == "browser_comment_scan_enabled":
+            cfg.browser_comment_scan_enabled = raw.lower() in {"1", "true", "yes"}
+        elif row.key == "browser_comment_scan_interval_seconds":
+            try:
+                cfg.browser_comment_scan_interval_seconds = max(3600, int(raw))
+            except ValueError:
+                pass
+        elif row.key == "browser_comment_scan_jitter_min_seconds":
+            try:
+                cfg.browser_comment_scan_jitter_min_seconds = max(181, int(raw))
+            except ValueError:
+                pass
+        elif row.key == "browser_comment_scan_jitter_max_seconds":
+            try:
+                cfg.browser_comment_scan_jitter_max_seconds = max(181, int(raw))
+            except ValueError:
+                pass
 
 
 def _serialize_app_settings(cfg: Settings) -> AppSettingsResponse:
@@ -212,6 +235,10 @@ def _serialize_app_settings(cfg: Settings) -> AppSettingsResponse:
         has_meta_app_secret=bool(cfg.meta_app_secret),
         public_base_url=cfg.public_base_url,
         meta_oauth_redirect_uri=cfg.meta_oauth_redirect_uri,
+        browser_comment_scan_enabled=cfg.browser_comment_scan_enabled,
+        browser_comment_scan_interval_seconds=cfg.browser_comment_scan_interval_seconds,
+        browser_comment_scan_jitter_min_seconds=cfg.browser_comment_scan_jitter_min_seconds,
+        browser_comment_scan_jitter_max_seconds=cfg.browser_comment_scan_jitter_max_seconds,
     )
 
 
@@ -640,6 +667,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if payload.meta_oauth_redirect_uri is not None:
             cfg.meta_oauth_redirect_uri = payload.meta_oauth_redirect_uri.strip()
             updates["meta_oauth_redirect_uri"] = (cfg.meta_oauth_redirect_uri, False)
+        if payload.browser_comment_scan_enabled is not None:
+            cfg.browser_comment_scan_enabled = payload.browser_comment_scan_enabled
+            updates["browser_comment_scan_enabled"] = (
+                "true" if payload.browser_comment_scan_enabled else "false",
+                False,
+            )
+        if payload.browser_comment_scan_interval_seconds is not None:
+            cfg.browser_comment_scan_interval_seconds = payload.browser_comment_scan_interval_seconds
+            updates["browser_comment_scan_interval_seconds"] = (
+                str(payload.browser_comment_scan_interval_seconds),
+                False,
+            )
+        next_jitter_min = (
+            payload.browser_comment_scan_jitter_min_seconds
+            if payload.browser_comment_scan_jitter_min_seconds is not None
+            else cfg.browser_comment_scan_jitter_min_seconds
+        )
+        next_jitter_max = (
+            payload.browser_comment_scan_jitter_max_seconds
+            if payload.browser_comment_scan_jitter_max_seconds is not None
+            else cfg.browser_comment_scan_jitter_max_seconds
+        )
+        if next_jitter_max < next_jitter_min:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Browser comment scan max jitter must be greater than or equal to min jitter.",
+            )
+        if payload.browser_comment_scan_jitter_min_seconds is not None:
+            cfg.browser_comment_scan_jitter_min_seconds = payload.browser_comment_scan_jitter_min_seconds
+            updates["browser_comment_scan_jitter_min_seconds"] = (
+                str(payload.browser_comment_scan_jitter_min_seconds),
+                False,
+            )
+        if payload.browser_comment_scan_jitter_max_seconds is not None:
+            cfg.browser_comment_scan_jitter_max_seconds = payload.browser_comment_scan_jitter_max_seconds
+            updates["browser_comment_scan_jitter_max_seconds"] = (
+                str(payload.browser_comment_scan_jitter_max_seconds),
+                False,
+            )
 
         live_session_maker = request.app.state.workspaces["live"]["session_maker"]
         async with live_session_maker() as settings_session:
@@ -1655,6 +1721,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         nested_map = await _load_nested_comments(session, roots)
         results: list[CommentResponse] = []
         for root in roots:
+            if root.post is not None and root.post.status == PostStatus.DELETED.value:
+                continue
             if is_own_author(root, root.account):
                 continue
             results.append(_serialize_comment(root, nested_map.get(root.ig_comment_id, [])))
@@ -1753,6 +1821,113 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return CommentSyncResponse(**summary)
 
+    @app.get(
+        "/api/comments/browser-scan/status",
+        response_model=BrowserCommentScanStatusResponse,
+        tags=["comments"],
+    )
+    async def get_browser_comment_scan_status(
+        request: Request,
+    ) -> BrowserCommentScanStatusResponse:
+        cfg = request.app.state.settings
+        schedule = await get_browser_scan_schedule(request.app.state.session_maker, scope="force")
+        remaining = int(schedule["cooldown_remaining_seconds"])
+        return BrowserCommentScanStatusResponse(
+            enabled=bool(cfg.browser_comment_scan_enabled),
+            dev_mode=bool(cfg.dev_mode),
+            interval_seconds=int(cfg.browser_comment_scan_interval_seconds),
+            last_run_at=schedule["last_run_at"],
+            next_allowed_at=schedule["next_allowed_at"],
+            cooldown_remaining_seconds=remaining,
+            can_force_refresh=remaining == 0,
+            requires_dev_consent=True,
+        )
+
+    @app.post(
+        "/api/comments/browser-scan/force",
+        response_model=ForceBrowserCommentScanResponse,
+        tags=["comments"],
+    )
+    async def force_browser_comment_scan(
+        payload: ForceBrowserCommentScanRequest,
+        request: Request,
+        x_account_password: str | None = Header(default=None, alias="X-Account-Password"),
+        session: AsyncSession = Depends(get_session),
+    ) -> ForceBrowserCommentScanResponse:
+        cfg = request.app.state.settings
+        if not payload.accept_consequences:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please accept the terms and tick 'I agree that I want to force refresh this.' before continuing.",
+            )
+
+        browser_accounts = list(
+            (
+                await session.execute(
+                    select(SocialAccount).where(
+                        SocialAccount.account_type == AccountType.PERSONAL_BROWSER.value
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        protected_browser_accounts = [acct for acct in browser_accounts if acct.local_password_hash]
+        if protected_browser_accounts and not any(
+            x_account_password and verify_local_password(x_account_password, acct.local_password_hash)
+            for acct in protected_browser_accounts
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Local password required to force refresh browser comments.",
+            )
+
+        claimed, schedule = await try_claim_browser_scan_slot(
+            request.app.state.session_maker,
+            interval_seconds=cfg.browser_comment_scan_interval_seconds,
+            jitter_min_seconds=cfg.browser_comment_scan_jitter_min_seconds,
+            jitter_max_seconds=cfg.browser_comment_scan_jitter_max_seconds,
+            scope="force",
+            initialize_if_missing=False,
+        )
+        if not claimed:
+            remaining = int(schedule["cooldown_remaining_seconds"])
+            mins = max(1, (remaining + 59) // 60)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Force refresh is locked by the DB cooldown. "
+                    f"Try again in about {mins} minute{'s' if mins != 1 else ''} ({remaining}s)."
+                ),
+                headers={"Retry-After": str(remaining)},
+            )
+
+        summary = await sync_browser_post_comments(
+            request.app.state.session_maker,
+            browser_publisher=request.app.state.browser_publisher,
+            cipher=request.app.state.cipher,
+            now=schedule["last_run_at"],
+        )
+        audit_logger.info(
+            "BROWSER_COMMENT_SCAN_FORCED dev_mode=%s scanned=%s new=%s skipped=%s errors=%s next_allowed_at=%s",
+            cfg.dev_mode,
+            summary["scanned_posts"],
+            summary["new_comments"],
+            summary["skipped_posts"],
+            summary["errors"],
+            schedule["next_allowed_at"].isoformat(),
+        )
+        return ForceBrowserCommentScanResponse(
+            scanned_posts=summary["scanned_posts"],
+            new_comments=summary["new_comments"],
+            skipped_posts=summary["skipped_posts"],
+            errors=summary["errors"],
+            last_run_at=schedule["last_run_at"],
+            next_allowed_at=schedule["next_allowed_at"],
+            cooldown_remaining_seconds=int(schedule["delay_seconds"]),
+            delay_seconds=int(schedule["delay_seconds"]),
+        )
+
     @app.post(
         "/api/comments/{comment_id}/reply",
         response_model=CommentResponse,
@@ -1838,6 +2013,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request.app.state.session_maker,
             reply_id,
             publisher=request.app.state.publisher,
+            browser_publisher=request.app.state.browser_publisher,
             cipher=request.app.state.cipher,
             now=now,
         )

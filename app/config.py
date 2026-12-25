@@ -5,6 +5,12 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# WARNING: Browser-based comment scanning uses a saved Instagram web session instead of the official API.
+# Setting BROWSER_COMMENT_SCAN_INTERVAL_SECONDS below 3600 (1 hour) significantly increases the risk of
+# Instagram rate limits, CAPTCHAs, security checkpoints, temporary action blocks, or account bans.
+# If you modify this floor or configure a shorter interval, you assume full responsibility for your account.
+BROWSER_COMMENT_SCAN_MIN_INTERVAL_SECONDS = 3600
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables and `.env`."""
@@ -28,6 +34,12 @@ class Settings(BaseSettings):
     worker_max_retries: int = 3
     worker_base_backoff_seconds: int = 30
     comment_sync_interval_seconds: int = 60
+    # WARNING: Opt-in read-only browser comment scanning. Keep disabled unless needed, and never lower
+    # the interval below 3600s (1 hour) — doing so risks rate limits, CAPTCHAs, checkpoints, or bans.
+    browser_comment_scan_enabled: bool = False
+    browser_comment_scan_interval_seconds: int = BROWSER_COMMENT_SCAN_MIN_INTERVAL_SECONDS
+    browser_comment_scan_jitter_min_seconds: int = 181
+    browser_comment_scan_jitter_max_seconds: int = 1500
 
     fernet_key: str = ""
     ig_graph_api_version: str = "v27.0"
