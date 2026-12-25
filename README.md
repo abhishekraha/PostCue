@@ -69,7 +69,7 @@ python -m app.security generate-key
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `FERNET_KEY` | required | Fernet key used to encrypt tokens and browser sessions. |
-| `DEV_MODE` | `true` | `true` runs the isolated Developer Mode workspace and Dev Instagram simulator; `false` uses the live workspace. |
+| `DEV_MODE` | `false` | `true` runs the isolated Developer Mode workspace and Dev Instagram simulator; `false` uses the live workspace. |
 | `DATABASE_URL` | `sqlite+aiosqlite:///./data/postcue.db` | Live SQLite database; Developer Mode uses `data/postcue_dev.db` alongside it. |
 | `MEDIA_DIR` | `./data/media` | Live media directory; Developer Mode uses `data/media_dev/`. |
 | `LOG_FILE` | `./data/logs/postcue.log` | Rolling audit and application log file. |
