@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     log_file: Path | None = None
     max_upload_bytes: int = 8 * 1024 * 1024
 
-    dev_mode: bool = True
+    dev_mode: bool = False
     enable_embedded_worker: bool = True
     worker_poll_interval_seconds: int = 30
     worker_max_retries: int = 3

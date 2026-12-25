@@ -77,7 +77,7 @@ class GraphApiPublisher(Publisher):
     def __init__(
         self,
         *,
-        dev_mode: bool = True,
+        dev_mode: bool = False,
         api_version: str = "v27.0",
         base_url: str = "https://graph.instagram.com",
         http_client: httpx.AsyncClient | None = None,
